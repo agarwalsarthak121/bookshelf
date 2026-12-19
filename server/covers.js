@@ -2,77 +2,15 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 
-const GB = process.env.GB_BASE || 'https://www.googleapis.com/books/v1/volumes';
-const OL = process.env.OL_BASE || 'https://openlibrary.org/search.json';
-const OLC = process.env.OL_COVERS_BASE || 'https://covers.openlibrary.org/b/id';
-const STOP = new Set(['the', 'a', 'an', 'of', 'and', 'vol', 'volume', 'book', 'edition', 'part']);
-
-export function cleanTitle(t = '') {
-  return t.replace(/\(([^)]*)\)/g, (m, inner) => (/compendium|omnibus|deluxe|illustrated|edition|onward|compact|special/i.test(inner) || /[^\x00-\x7F]/.test(inner) ? '' : m))
-    .replace(/[^\x00-\x7F]+/g, ' ').replace(/\s+/g, ' ').trim();
-}
-const tokens = s => s.toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).filter(w => w && !STOP.has(w));
-const surnames = c => (c || '').split(',').map(s => s.trim().split(' ').slice(-1)[0].toLowerCase()).filter(Boolean);
-
-function score(query, cand) {
-  const q = tokens(query.title); const c = new Set(tokens(cand.title));
-  if (!q.length) return 0;
-  let s = q.filter(w => c.has(w)).length / q.length;
-  const extra = [...c].filter(w => !q.includes(w)).length;
-  s -= Math.min(0.25, extra * 0.04);
-  const want = surnames(query.author);
-  const have = (cand.author || '').toLowerCase();
-  if (want.length && have && want.some(w => have.includes(w))) s += 0.3;
-  return s;
-}
-
-async function getJSON(url) {
-  const res = await fetch(url, { signal: AbortSignal.timeout(12000), headers: { 'User-Agent': 'Bookshelf/1.0 (personal library app)' } });
-  if (!res.ok) throw new Error(`${res.status} from ${new URL(url).host}`);
-  return res.json();
-}
-
-async function googleBooks(title, author) {
-  let q = `intitle:${title}`;
-  if (author) q += ` inauthor:${author}`;
-  const data = await getJSON(`${GB}?q=${encodeURIComponent(q)}&maxResults=10&printType=books`);
-  return (data.items || []).filter(v => v.volumeInfo?.imageLinks?.thumbnail).map(v => {
-    const thumb = v.volumeInfo.imageLinks.thumbnail.replace(/^http:\/\/books\.google/, 'https://books.google').replace('&edge=curl', '');
-    return {
-      source: 'Google Books', title: [v.volumeInfo.title, v.volumeInfo.subtitle].filter(Boolean).join(': '),
-      author: (v.volumeInfo.authors || []).join(', '), year: (v.volumeInfo.publishedDate || '').slice(0, 4),
-      url: `${thumb}&fife=w600`, fallback: thumb, thumb,
-    };
-  });
-}
-
-async function openLibrary(title, author) {
-  const p = new URLSearchParams({ title, limit: '10', fields: 'cover_i,title,author_name,first_publish_year' });
-  if (author) p.set('author', author);
-  const data = await getJSON(`${OL}?${p}`);
-  return (data.docs || []).filter(d => d.cover_i).map(d => ({
-    source: 'Open Library', title: d.title, author: (d.author_name || []).join(', '), year: String(d.first_publish_year || ''),
-    url: `${OLC}/${d.cover_i}-L.jpg?default=false`, thumb: `${OLC}/${d.cover_i}-M.jpg`,
-  }));
-}
+import { lookup } from './lookup.js';
 
 // All candidate covers for an item, best match first.
-export async function searchCovers({ title, creators, kind }) {
-  const t = cleanTitle(title);
-  const author = surnames(creators)[0] || '';
-  const query = { title: t, author: creators };
-  const runs = [googleBooks(t, author), openLibrary(t, author)];
-  let results = (await Promise.allSettled(runs)).flatMap(r => (r.status === 'fulfilled' ? r.value : []));
-  if (results.length < 3 && author) {
-    const more = await Promise.allSettled([googleBooks(t, ''), openLibrary(t, '')]);
-    results = results.concat(more.flatMap(r => (r.status === 'fulfilled' ? r.value : [])));
-  }
-  const seen = new Set();
-  return results
-    .filter(r => (seen.has(r.url) ? false : seen.add(r.url)))
-    .map(r => ({ ...r, score: score(query, r) + (kind === 'comic' && r.source === 'Google Books' ? 0.02 : 0) }))
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 12);
+export async function searchCovers({ title, creators }) {
+  const results = await lookup({ title, creators });
+  return results.filter(r => r.cover).map(r => ({
+    source: r.source, title: r.title, author: r.creators, year: r.year,
+    url: r.cover.url, fallback: r.cover.fallback, thumb: r.cover.thumb, score: r.score,
+  }));
 }
 
 async function fetchImage(url) {
@@ -137,10 +75,11 @@ export class CoverStore {
     (async () => {
       let offline = 0;
       for (const it of todo) {
-        if (!getLibrary().items[it.id]) { this.state.done++; continue; }
+        if (!getLibrary().items[it.id] || this.covers[safeId(it.id)]) { this.state.done++; continue; }
         try {
           const best = (await searchCovers(it)).find(c => c.score >= 0.6);
-          if (best) { await this.saveFromUrl(it.id, best.url, best.fallback); this.state.found++; } else this.missing.add(it.id);
+          if (best && !this.covers[safeId(it.id)]) { await this.saveFromUrl(it.id, best.url, best.fallback); this.state.found++; }
+          else if (!best) this.missing.add(it.id);
           offline = 0;
         } catch (err) {
           if (++offline >= 3) { console.log(`Cover lookup paused: ${err.message}. Is this device online?`); break; }

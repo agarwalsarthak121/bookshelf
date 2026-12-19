@@ -1,12 +1,35 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Cover } from './Spine.jsx';
-import { COLUMNS, CATEGORIES, BUY_STATUSES, PRIORITIES, defaultPages, rupees, api } from '../util.js';
+import { COLUMNS, CATEGORIES, BUY_STATUSES, PRIORITIES, defaultPages, rupees, api, matchPatch } from '../util.js';
 
 const FORMATS = ['Paperback', 'Hardcover', 'Omnibus', 'Compendium', 'Deluxe', 'Digital', 'Kindle'];
 
 function Field({ label, children, wide }) {
   return <label className={`field${wide ? ' wide' : ''}`}><span>{label}</span>{children}</label>;
+}
+
+function MatchList({ state, onPick, title }) {
+  if (!state) return null;
+  if (state === 'loading') return <div className="matches"><p className="muted"><i className="mini-loader" /> Searching Google Books and Open Library…</p></div>;
+  if (state.error) return <div className="matches"><p className="muted">{state.error}</p></div>;
+  if (!state.length) return <div className="matches"><p className="muted">Nothing found online. Fill the details in yourself below.</p></div>;
+  return (
+    <div className="matches">
+      <p className="matches-head">{title}</p>
+      {state.slice(0, 8).map((m, i) => (
+        <button key={`${m.sourceId}-${i}`} className="match" onClick={() => onPick(m)}>
+          <span className="match-cover">{m.cover ? <img src={m.cover.thumb} alt="" loading="lazy" /> : <i>{m.kind === 'comic' ? 'Comic' : 'Book'}</i>}</span>
+          <span className="match-text">
+            <b>{m.title}</b>
+            <span>{m.creators || 'Unknown author'}</span>
+            <small>{[m.year, m.pages && `${m.pages} pages`, m.publisher, m.category].filter(Boolean).join(' · ')}</small>
+          </span>
+          <span className={`match-src ${m.source === 'Google Books' ? 'gb' : 'ol'}`}>{m.source === 'Google Books' ? 'Google' : 'Open Library'}</span>
+        </button>
+      ))}
+    </div>
+  );
 }
 
 function num(v) { return v === '' || v == null ? null : Number(v); }
@@ -17,7 +40,25 @@ export function DetailPanel({ item, column, isNew, onChange, onMove, onDelete, o
   const [picker, setPicker] = useState(null); // null | 'loading' | [] of candidates
   const [link, setLink] = useState('');
   const [busy, setBusy] = useState(false);
+  const [matches, setMatches] = useState(null);
+  const [picked, setPicked] = useState(null); // the match chosen while adding
+  const searchSeq = useRef(0);
   useEffect(() => { setDraft(item); }, [item]);
+
+  // While adding, search the internet as the title is typed.
+  const typed = isNew ? `${draft.title} ${draft.creators}`.trim() : '';
+  useEffect(() => {
+    if (!isNew || !online || picked || draft.title.trim().length < 3) { if (!picked) setMatches(null); return undefined; }
+    const seq = ++searchSeq.current;
+    const t = setTimeout(async () => {
+      setMatches('loading');
+      try {
+        const { results } = await api(`/api/lookup?${new URLSearchParams({ q: typed })}`);
+        if (seq === searchSeq.current) setMatches(results);
+      } catch (err) { if (seq === searchSeq.current) setMatches({ error: err.message }); }
+    }, 550);
+    return () => clearTimeout(t);
+  }, [typed, isNew, online, picked]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const it = isNew ? draft : item;
   const set = (patch) => (isNew ? setDraft(d => ({ ...d, ...patch })) : onChange(patch));
@@ -53,6 +94,30 @@ export function DetailPanel({ item, column, isNew, onChange, onMove, onDelete, o
     } catch (err) { notify(err.message); }
   }
 
+  function pickForNew(m) {
+    const { patch } = matchPatch(draft, m, 'replace', { withPrice: true });
+    setDraft(d => ({ ...d, ...patch }));
+    setPicked(m); setMatches(null);
+  }
+
+  async function lookUpDetails() {
+    setMatches('loading');
+    try {
+      const { results } = await api(`/api/lookup?${new URLSearchParams({ title: it.title, creators: it.creators })}`);
+      setMatches(results);
+    } catch (err) { setMatches({ error: err.message }); }
+  }
+
+  async function pickForExisting(m) {
+    const { patch, labels } = matchPatch(it, m, 'fill', { withPrice: col === 'wishlist' });
+    if (Object.keys(patch).length) onChange(patch);
+    setMatches(null);
+    if (!cover && m.cover) await useCover(m.cover.url, m.cover.fallback);
+    notify(labels.length || (!cover && m.cover)
+      ? `Filled in ${[...labels, ...(!cover && m.cover ? ['cover'] : [])].join(', ')} from ${m.source}.`
+      : 'Nothing new to fill in. Edit the fields directly to replace them.');
+  }
+
   const motionProps = narrow
     ? { initial: { y: '100%' }, animate: { y: 0 }, exit: { y: '100%' } }
     : { initial: { x: '100%' }, animate: { x: 0 }, exit: { x: '100%' } };
@@ -63,7 +128,7 @@ export function DetailPanel({ item, column, isNew, onChange, onMove, onDelete, o
       <motion.aside className={`panel${narrow ? ' sheet' : ''}`} {...motionProps} transition={{ type: 'spring', damping: 30, stiffness: 300 }}
         role="dialog" aria-label={it.title || 'New item'}>
         <div className="panel-top">
-          <div className="panel-cover"><Cover item={it} column={col} src={cover} /></div>
+          <div className="panel-cover"><Cover item={it} column={col} src={cover || (isNew && picked?.cover?.thumb) || ''} /></div>
           <div className="panel-heading">
             <div className="seg small">
               {['comic', 'book'].map(k => (
@@ -73,8 +138,8 @@ export function DetailPanel({ item, column, isNew, onChange, onMove, onDelete, o
                 </button>
               ))}
             </div>
-            <textarea className="title-input" rows={2} placeholder="Title" value={it.title} autoFocus={isNew}
-              onChange={e => set({ title: e.target.value })} />
+            <textarea className="title-input" rows={2} placeholder={isNew ? 'Type a title to search online' : 'Title'} value={it.title} autoFocus={isNew}
+              onChange={e => { setPicked(null); set({ title: e.target.value }); }} />
             <input className="creator-input" placeholder={it.kind === 'book' ? 'Author' : 'Writer, artist'} value={it.creators}
               onChange={e => set({ creators: e.target.value })} />
           </div>
@@ -82,6 +147,15 @@ export function DetailPanel({ item, column, isNew, onChange, onMove, onDelete, o
         </div>
 
         <div className="panel-scroll">
+          {isNew && picked && (
+            <div className="picked">
+              {picked.cover && <img src={picked.cover.thumb} alt="" />}
+              <span>Filled in from <b>{picked.source}</b>. Check the details, then add it.</span>
+              <button className="ghost-btn" onClick={() => setPicked(null)}>Change</button>
+            </div>
+          )}
+          {isNew && <MatchList state={matches} onPick={pickForNew} title="Tap the right one to fill everything in" />}
+          {isNew && !online && <p className="muted">Online lookup needs the Bookshelf server. Fill the details in yourself.</p>}
           <div className="seg status-seg">
             {COLUMNS.map(c => (
               <button key={c.key} className={col === c.key ? `on s-${c.key}` : ''} onClick={() => move(c.key)}>{c.short}</button>
@@ -145,8 +219,23 @@ export function DetailPanel({ item, column, isNew, onChange, onMove, onDelete, o
             </Field>
             <Field label="Pages"><input inputMode="numeric" value={it.pages ?? ''} placeholder={String(pages)}
               onChange={e => set({ pages: num(e.target.value) })} /></Field>
+            <Field label="Year"><input inputMode="numeric" value={it.year || ''} onChange={e => set({ year: e.target.value })} /></Field>
+            <Field label="ISBN"><input value={it.isbn || ''} onChange={e => set({ isbn: e.target.value })} /></Field>
+            <Field label="About" wide><textarea className="about" rows={4} value={it.description || ''} placeholder="Description"
+              onChange={e => set({ description: e.target.value })} /></Field>
             <Field label="Notes" wide><textarea rows={3} value={it.notes} onChange={e => set({ notes: e.target.value })} /></Field>
           </div>
+
+          {!isNew && online && (
+            <div className="card">
+              <div className="row-between">
+                <strong>Details from the internet</strong>
+                {matches && matches !== 'loading' && <button className="ghost-btn" onClick={() => setMatches(null)}>Hide</button>}
+              </div>
+              {!matches && <button className="btn" onClick={lookUpDetails}>Look up details</button>}
+              <MatchList state={matches} onPick={pickForExisting} title="Pick the right edition. Only empty fields are filled." />
+            </div>
+          )}
 
           <div className="card">
             <div className="row-between">
@@ -154,7 +243,7 @@ export function DetailPanel({ item, column, isNew, onChange, onMove, onDelete, o
               {!isNew && online && cover && <button className="ghost-btn" onClick={removeCover}>Remove cover</button>}
             </div>
             {isNew ? (
-              <p className="muted">A cover is looked up automatically once you add it.</p>
+              <p className="muted">{picked?.cover ? 'The cover from the match you picked will be used.' : 'A cover is looked up automatically once you add it.'}</p>
             ) : !online ? (
               <p className="muted">Covers need the Bookshelf server. Open the app from your tablet's address.</p>
             ) : (
@@ -188,8 +277,8 @@ export function DetailPanel({ item, column, isNew, onChange, onMove, onDelete, o
           {isNew ? (
             <>
               <button className="btn" onClick={onClose}>Cancel</button>
-              <button className="btn accent" disabled={!draft.title.trim()} onClick={() => onCreate(draft, targetCol)}>
-                Add to {COLUMNS.find(c => c.key === targetCol).short.toLowerCase()}
+              <button className="btn accent" disabled={!draft.title.trim()} onClick={() => onCreate(draft, targetCol, picked)}>
+                {{ reading: 'Add to reading', unread: 'Add to shelf', finished: 'Add to finished', wishlist: 'Add to wishlist' }[targetCol]}
               </button>
             </>
           ) : (

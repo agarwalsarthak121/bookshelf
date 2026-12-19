@@ -7,6 +7,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { CoverStore, searchCovers, safeId } from './covers.js';
+import { lookup } from './lookup.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DIST = path.join(ROOT, 'dist');
@@ -113,6 +114,13 @@ async function handleApi(req, res, url) {
     return send(res, 200, { version: library.version, savedAt: library.savedAt });
   }
 
+  if (url.pathname === '/api/lookup') {
+    const q = Object.fromEntries(url.searchParams);
+    if (!q.q && !q.title) return send(res, 400, { error: 'Give q or title' });
+    try { return send(res, 200, { results: await lookup(q) }); }
+    catch (err) { return send(res, 502, { error: `Could not reach Google Books or Open Library (${err.message}). Is the tablet online?` }); }
+  }
+
   if (url.pathname === '/api/covers' && req.method === 'GET') return send(res, 200, covers.status());
 
   if (url.pathname === '/api/covers/search') {
@@ -130,8 +138,7 @@ async function handleApi(req, res, url) {
 
   const m = url.pathname.match(/^\/api\/covers\/([^/]+)$/);
   if (m) {
-    const id = decodeURIComponent(m[1]);
-    if (!library.items[id]) return send(res, 404, { error: 'No such item' });
+    const id = decodeURIComponent(m[1]); // may be an item that was just added and not saved yet
     if (req.method === 'DELETE') { await covers.remove(id); return send(res, 200, covers.status()); }
     if (req.method === 'PUT') {
       let body; try { body = JSON.parse(await readBody(req)); } catch { return send(res, 400, { error: 'Invalid JSON' }); }

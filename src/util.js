@@ -94,7 +94,8 @@ export function blankItem(kind = 'comic') {
   return {
     id: '', kind, title: '', creators: '', publisher: '', category: CATEGORIES[kind][0], format: '',
     pages: null, progress: 0, rating: 0, price: null, ppMin: null, ppMax: null, buyStatus: '',
-    whereToBuy: '', priority: '', notes: '', cover: '', addedAt: new Date().toISOString().slice(0, 10),
+    whereToBuy: '', priority: '', notes: '', cover: '', year: '', isbn: '', description: '',
+    addedAt: new Date().toISOString().slice(0, 10),
   };
 }
 
@@ -107,6 +108,31 @@ export function matches(item, { kind, query, category }) {
     if (!q.split(/\s+/).every(w => hay.includes(w))) return false;
   }
   return true;
+}
+
+const DETAIL_FIELDS = ['creators', 'publisher', 'pages', 'year', 'isbn', 'description'];
+const LABELS = { title: 'title', creators: 'creators', publisher: 'publisher', pages: 'pages', year: 'year', isbn: 'ISBN', description: 'description', category: 'category', kind: 'type', price: 'price' };
+
+// Turns an internet match into a patch for an item.
+// "replace" (adding something new) takes everything; "fill" only fills fields that are empty.
+export function matchPatch(item, m, mode = 'fill', { withPrice = false } = {}) {
+  const patch = {};
+  const empty = v => v == null || v === '' || v === 0;
+  if (mode === 'replace') {
+    if (m.title) patch.title = m.title;
+    if (m.kind) patch.kind = m.kind;
+    if (m.category) patch.category = m.category;
+  }
+  for (const k of DETAIL_FIELDS) {
+    if (m[k] && (mode === 'replace' || empty(item[k]))) patch[k] = m[k];
+  }
+  if (withPrice && m.price && empty(item.price)) patch.price = m.price;
+  const changed = Object.keys(patch).filter(k => String(patch[k]) !== String(item[k] ?? ''));
+  return { patch: Object.fromEntries(changed.map(k => [k, patch[k]])), labels: changed.map(k => LABELS[k] || k) };
+}
+
+export function needsDetails(item) {
+  return !item.description || !item.pages || !item.year || !item.publisher || !item.creators;
 }
 
 export function safeId(id) { return String(id).replace(/[^a-zA-Z0-9_-]/g, '_'); }
@@ -129,7 +155,7 @@ export async function api(path, opts = {}) {
 }
 
 export function toCSV(lib) {
-  const cols = ['shelf', 'kind', 'title', 'creators', 'publisher', 'category', 'pages', 'progress', 'rating', 'price', 'ppMin', 'ppMax', 'buyStatus', 'whereToBuy', 'priority', 'notes'];
+  const cols = ['shelf', 'kind', 'title', 'creators', 'publisher', 'category', 'year', 'isbn', 'pages', 'progress', 'rating', 'price', 'ppMin', 'ppMax', 'buyStatus', 'whereToBuy', 'priority', 'notes'];
   const esc = v => { const s = v == null ? '' : String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
   const rows = [cols.join(',')];
   for (const c of COLUMNS) for (const id of lib.columns[c.key]) {

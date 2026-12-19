@@ -9,7 +9,7 @@ import { useLibrary } from './useLibrary.js';
 import { Shelf } from './components/Shelf.jsx';
 import { Spine, Cover } from './components/Spine.jsx';
 import { DetailPanel } from './components/DetailPanel.jsx';
-import { COLUMNS, CATEGORIES, matches, rupees, defaultPages, blankItem, newId, toCSV, download, coverSrc, api } from './util.js';
+import { COLUMNS, CATEGORIES, matches, rupees, defaultPages, blankItem, newId, toCSV, download, coverSrc, api, matchPatch, needsDetails } from './util.js';
 
 const COL_KEYS = COLUMNS.map(c => c.key);
 const LABEL = Object.fromEntries(COLUMNS.map(c => [c.key, c.short]));
@@ -215,11 +215,54 @@ export default function App() {
     });
   };
 
-  const createItem = (item, col) => {
+  // Best online match for an item, if it is a confident one.
+  const bestMatch = async (it) => {
+    const { results } = await api(`/api/lookup?${new URLSearchParams({ title: it.title, creators: it.creators })}`);
+    const top = results[0];
+    return top && top.score >= 0.75 ? top : null;
+  };
+
+  const createItem = async (item, col, picked) => {
     const id = newId(item.kind, item.title);
-    update(l => { l.items[id] = { ...item, id, title: item.title.trim() }; l.columns[col].unshift(id); return l; });
+    const title = item.title.trim();
+    update(l => { l.items[id] = { ...item, id, title }; l.columns[col].unshift(id); return l; });
     setDraft(null);
-    notify(`Added "${item.title.trim()}" to ${LABEL[col].toLowerCase()}.`);
+    notify(`Added "${title}" to ${LABEL[col].toLowerCase()}.`);
+    if (!online) return;
+    try {
+      if (picked?.cover) setCoverState(await api(`/api/covers/${encodeURIComponent(id)}`, { method: 'PUT', body: { url: picked.cover.url, fallback: picked.cover.fallback } }));
+      if (!picked) {
+        // Nothing was picked: fill whatever we can from the closest confident match.
+        const m = await bestMatch({ title, creators: item.creators });
+        if (m) {
+          const { patch, labels } = matchPatch(item, m, 'fill', { withPrice: col === 'wishlist' });
+          if (labels.length) { patchItem(id, patch); notify(`Filled in ${labels.join(', ')} for "${title}" from ${m.source}.`); }
+        }
+      }
+    } catch { /* offline lookups are optional */ }
+  };
+
+  const [enrich, setEnrich] = useState(null);
+  const fillAllDetails = async () => {
+    setMenu(false);
+    if (!online) return notify('Looking things up needs the Bookshelf server.');
+    const todo = Object.values(lib.items).filter(it => needsDetails(it) && (kind === 'all' || it.kind === kind));
+    if (!todo.length) return notify('Everything already has its details filled in.');
+    let filled = 0;
+    setEnrich({ done: 0, total: todo.length });
+    for (let i = 0; i < todo.length; i++) {
+      try {
+        const m = await bestMatch(todo[i]);
+        if (m) {
+          const { patch, labels } = matchPatch(todo[i], m, 'fill', { withPrice: lib.columns.wishlist.includes(todo[i].id) });
+          if (labels.length) { patchItem(todo[i].id, patch); filled++; }
+        }
+      } catch (err) { if (i === 0) { setEnrich(null); return notify(err.message); } }
+      setEnrich({ done: i + 1, total: todo.length });
+      await new Promise(r => setTimeout(r, 300));
+    }
+    setEnrich(null);
+    notify(`Filled in details for ${filled} of ${todo.length} items. Anything left had no confident match.`);
   };
 
   const sortShelf = (key, by) => {
@@ -299,6 +342,7 @@ export default function App() {
           <AnimatePresence>
             {menu && (
               <motion.div className="popover right" initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }}>
+                <button onClick={fillAllDetails} disabled={!!enrich}>Fill in missing details from the internet</button>
                 <button onClick={fetchCovers}>Look up missing covers again</button>
                 <button onClick={() => { download(`bookshelf-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(lib, null, 1)); setMenu(false); }}>Export backup (JSON)</button>
                 <button onClick={() => { download('bookshelf.csv', toCSV(lib), 'text/csv'); setMenu(false); }}>Export spreadsheet (CSV)</button>
@@ -325,6 +369,7 @@ export default function App() {
         <div className="meta">
           <span><b>{stats.owned}</b> owned</span>
           {stats.readyCount ? <span><b className="money">{rupees(stats.readyTotal)}</b> for {stats.readyCount} ready to buy</span> : null}
+          {enrich && <span className="covers-stat"><i className="mini-loader" />Details {enrich.done}/{enrich.total}</span>}
           {coverState.running && <span className="covers-stat"><i className="mini-loader" />Covers {coverState.done}/{coverState.total}</span>}
           <span className={`sync sync-${sync}`} title={sync === 'offline' ? 'Saved on this device only. Will sync when the server is reachable.' : ''}>
             <i />{sync === 'synced' ? 'Saved' : sync === 'saving' ? 'Saving…' : sync === 'offline' ? 'Offline' : '…'}
