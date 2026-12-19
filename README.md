@@ -6,7 +6,7 @@ A home for the comics and books you own, are reading and want to buy, laid out l
 - Drag a spine to another shelf to change its status, or within a shelf to reorder it. On a touchscreen, press and hold for a moment, then drag.
 - Tap anything to open it: track your page, rate what you finished, and keep wishlist prices, ₹/page, where to buy and priority.
 - Switch between **Spines** and **Covers**, filter by Comics or Books, search, filter by category, and sort a shelf.
-- **⋯ → Find missing covers** looks up cover images on Open Library. Anything it misses, paste an image link into the item.
+- **Covers for everything.** The first time the server starts, it looks up a cover for every item on Google Books and Open Library and saves the images on the tablet (`data/covers/`), so they load instantly and work offline. If a cover is wrong or missing, tap the item and choose **Choose a different cover** to pick from the matches, or paste any image link. New items get a cover automatically when you add them. **⋯ → Look up missing covers again** retries anything it couldn't find.
 - Changes save to the tablet and sync to every open screen within a few seconds.
 - **⋯ → Export** gives you a JSON backup or a CSV for spreadsheets.
 
@@ -24,6 +24,8 @@ sh start.sh
 ```
 
 It prints the address to open, for example `http://192.168.1.23:5180`. Open that on any device on the same Wi-Fi. The app is already built, so there is no `npm install` step.
+
+On the first start it fetches covers in the background (about a minute for 100 items). The stats bar shows the progress, and covers appear as they arrive.
 
 `start.sh` keeps the tablet awake (`termux-wake-lock`) and runs the server in the background, logging to `bookshelf.log`. Useful commands:
 
@@ -52,7 +54,7 @@ chmod +x ~/.termux/boot/bookshelf
 cd ~/bookshelf && git pull && sh start.sh
 ```
 
-Your library lives in `data/library.json`, which git ignores, so updates never touch it. The server also keeps rolling backups in `data/backups/`.
+Your library lives in `data/library.json` and covers in `data/covers/`. Git ignores both, so updates never touch them. The server also keeps rolling backups in `data/backups/`.
 
 ## Working on the code
 

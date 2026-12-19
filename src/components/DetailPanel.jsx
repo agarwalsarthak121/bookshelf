@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Cover } from './Spine.jsx';
-import { COLUMNS, CATEGORIES, BUY_STATUSES, PRIORITIES, defaultPages, findCover, rupees } from '../util.js';
+import { COLUMNS, CATEGORIES, BUY_STATUSES, PRIORITIES, defaultPages, rupees, api } from '../util.js';
 
 const FORMATS = ['Paperback', 'Hardcover', 'Omnibus', 'Compendium', 'Deluxe', 'Digital', 'Kindle'];
 
@@ -11,10 +11,12 @@ function Field({ label, children, wide }) {
 
 function num(v) { return v === '' || v == null ? null : Number(v); }
 
-export function DetailPanel({ item, column, isNew, onChange, onMove, onDelete, onClose, onCreate, narrow, notify }) {
+export function DetailPanel({ item, column, isNew, onChange, onMove, onDelete, onClose, onCreate, narrow, notify, cover, online, onCoversChanged }) {
   const [draft, setDraft] = useState(item);
   const [targetCol, setTargetCol] = useState(column);
-  const [finding, setFinding] = useState(false);
+  const [picker, setPicker] = useState(null); // null | 'loading' | [] of candidates
+  const [link, setLink] = useState('');
+  const [busy, setBusy] = useState(false);
   useEffect(() => { setDraft(item); }, [item]);
 
   const it = isNew ? draft : item;
@@ -24,14 +26,31 @@ export function DetailPanel({ item, column, isNew, onChange, onMove, onDelete, o
   const pages = defaultPages(it);
   const est = it.price && it.ppMin ? Math.round(it.price / ((Number(it.ppMin) + Number(it.ppMax || it.ppMin)) / 2)) : null;
 
-  async function lookUpCover() {
-    if (!it.title) return;
-    setFinding(true);
+  async function openPicker() {
+    setPicker('loading');
     try {
-      const url = await findCover(it);
-      if (url) set({ cover: url }); else notify(`No cover found for "${it.title}". You can paste an image link instead.`);
-    } catch { notify('Could not reach Open Library. Check the internet connection.'); }
-    setFinding(false);
+      const q = new URLSearchParams({ title: it.title, creators: it.creators, kind: it.kind });
+      const { results } = await api(`/api/covers/search?${q}`);
+      setPicker(results);
+    } catch (err) { setPicker(null); notify(err.message); }
+  }
+
+  async function useCover(url, fallback) {
+    setBusy(true);
+    try {
+      const status = await api(`/api/covers/${encodeURIComponent(it.id)}`, { method: 'PUT', body: { url, fallback } });
+      if (it.cover) set({ cover: '' });
+      onCoversChanged(status); setPicker(null); setLink('');
+    } catch (err) { notify(err.message); }
+    setBusy(false);
+  }
+
+  async function removeCover() {
+    try {
+      const status = await api(`/api/covers/${encodeURIComponent(it.id)}`, { method: 'DELETE' });
+      if (it.cover) set({ cover: '' });
+      onCoversChanged(status);
+    } catch (err) { notify(err.message); }
   }
 
   const motionProps = narrow
@@ -44,7 +63,7 @@ export function DetailPanel({ item, column, isNew, onChange, onMove, onDelete, o
       <motion.aside className={`panel${narrow ? ' sheet' : ''}`} {...motionProps} transition={{ type: 'spring', damping: 30, stiffness: 300 }}
         role="dialog" aria-label={it.title || 'New item'}>
         <div className="panel-top">
-          <div className="panel-cover"><Cover item={it} column={col} /></div>
+          <div className="panel-cover"><Cover item={it} column={col} src={cover} /></div>
           <div className="panel-heading">
             <div className="seg small">
               {['comic', 'book'].map(k => (
@@ -127,12 +146,41 @@ export function DetailPanel({ item, column, isNew, onChange, onMove, onDelete, o
             <Field label="Pages"><input inputMode="numeric" value={it.pages ?? ''} placeholder={String(pages)}
               onChange={e => set({ pages: num(e.target.value) })} /></Field>
             <Field label="Notes" wide><textarea rows={3} value={it.notes} onChange={e => set({ notes: e.target.value })} /></Field>
-            <Field label="Cover image link" wide>
-              <div className="inline">
-                <input value={it.cover} placeholder="https://…" onChange={e => set({ cover: e.target.value })} />
-                <button className="btn" onClick={lookUpCover} disabled={finding || !it.title}>{finding ? 'Looking…' : 'Find cover'}</button>
-              </div>
-            </Field>
+          </div>
+
+          <div className="card">
+            <div className="row-between">
+              <strong>Cover</strong>
+              {!isNew && online && cover && <button className="ghost-btn" onClick={removeCover}>Remove cover</button>}
+            </div>
+            {isNew ? (
+              <p className="muted">A cover is looked up automatically once you add it.</p>
+            ) : !online ? (
+              <p className="muted">Covers need the Bookshelf server. Open the app from your tablet's address.</p>
+            ) : (
+              <>
+                <button className="btn" onClick={openPicker} disabled={picker === 'loading'}>
+                  {picker === 'loading' ? 'Searching Google Books and Open Library…' : cover ? 'Choose a different cover' : 'Find a cover'}
+                </button>
+                {Array.isArray(picker) && (
+                  picker.length ? (
+                    <div className="picker">
+                      {picker.map(c => (
+                        <button key={c.url} className="pick" disabled={busy} onClick={() => useCover(c.url, c.fallback)} title={`${c.title} · ${c.author}`}>
+                          <img src={c.thumb} alt="" loading="lazy" />
+                          <span>{c.title}</span>
+                          <small>{[c.source, c.year].filter(Boolean).join(' · ')}</small>
+                        </button>
+                      ))}
+                    </div>
+                  ) : <p className="muted">No covers found. Paste an image link below instead.</p>
+                )}
+                <div className="inline">
+                  <input value={link} placeholder="Or paste an image link (https://…)" onChange={e => setLink(e.target.value)} />
+                  <button className="btn" disabled={busy || !/^https?:\/\//.test(link)} onClick={() => useCover(link)}>Use</button>
+                </div>
+              </>
+            )}
           </div>
         </div>
 

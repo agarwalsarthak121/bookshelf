@@ -109,15 +109,23 @@ export function matches(item, { kind, query, category }) {
   return true;
 }
 
-export async function findCover(item) {
-  const params = new URLSearchParams({ title: item.title.replace(/\(.*?\)/g, '').trim(), limit: '5', fields: 'cover_i,title' });
-  const author = item.creators.split(',')[0]?.trim();
-  if (author) params.set('author', author);
-  const res = await fetch(`https://openlibrary.org/search.json?${params}`);
-  if (!res.ok) throw new Error('Open Library did not respond');
-  const data = await res.json();
-  const hit = (data.docs || []).find(d => d.cover_i);
-  return hit ? `https://covers.openlibrary.org/b/id/${hit.cover_i}-L.jpg` : '';
+export function safeId(id) { return String(id).replace(/[^a-zA-Z0-9_-]/g, '_'); }
+
+// Where an item's cover comes from: a downloaded file on the server, or a link saved on the item.
+export function coverSrc(item, covers) {
+  const v = covers?.[safeId(item.id)];
+  if (v) return `/covers/${safeId(item.id)}.jpg?v=${v}`;
+  return item.cover || '';
+}
+
+export async function api(path, opts = {}) {
+  const res = await fetch(path, {
+    ...opts, headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
+    body: opts.body && typeof opts.body !== 'string' ? JSON.stringify(opts.body) : opts.body,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || res.statusText);
+  return data;
 }
 
 export function toCSV(lib) {

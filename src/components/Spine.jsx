@@ -35,21 +35,18 @@ export const Spine = memo(function Spine({ item, column, lifted }) {
 });
 
 // The same item face-out, showing its cover (or a generated one).
-export const Cover = memo(function Cover({ item, column, lifted }) {
+export const Cover = memo(function Cover({ item, column, lifted, src }) {
   const { bg, accent, fg } = paletteFor(item);
   const pages = defaultPages(item);
   const pct = column === 'reading' && pages ? Math.min(100, Math.round(((item.progress || 0) / pages) * 100)) : 0;
   return (
     <div className={`cover kind-${item.kind} col-${column}${lifted ? ' lifted' : ''}`} style={{ '--bg': bg, '--accent': accent, '--fg': fg }}>
-      {item.cover ? (
-        <img src={item.cover} alt="" loading="lazy" draggable={false} />
-      ) : (
-        <div className="cover-art">
-          <span className="cover-kind">{item.kind === 'book' ? 'A novel' : item.category || 'Comic'}</span>
-          <span className="cover-title">{item.title}</span>
-          <span className="cover-creator">{item.creators.split(',')[0]}</span>
-        </div>
-      )}
+      <div className="cover-art">
+        <span className="cover-kind">{item.kind === 'book' ? 'A novel' : item.category || 'Comic'}</span>
+        <span className="cover-title">{item.title}</span>
+        <span className="cover-creator">{item.creators.split(',')[0]}</span>
+      </div>
+      {src && <img src={src} alt="" loading="lazy" draggable={false} onError={e => { e.currentTarget.style.display = 'none'; }} />}
       {column === 'wishlist' && item.price ? <span className="price-tag">{rupees(item.price)}</span> : null}
       {column === 'reading' && <span className="cover-progress"><i style={{ width: `${pct}%` }} /></span>}
       {column === 'finished' && item.rating > 0 && <span className="cover-stars">{'★'.repeat(item.rating)}</span>}

@@ -6,6 +6,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
+import { CoverStore, searchCovers, safeId } from './covers.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DIST = path.join(ROOT, 'dist');
@@ -16,6 +17,8 @@ const SEED_FILE = path.join(ROOT, 'server', 'seed.json');
 const PORT = Number(process.env.PORT || 5180);
 const HOST = process.env.HOST || '0.0.0.0';
 const MAX_BACKUPS = 30;
+const covers = new CoverStore(path.join(DATA_DIR, 'covers'));
+const getLibrary = () => library;
 
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
@@ -106,10 +109,48 @@ async function handleApi(req, res, url) {
     }
     library = { ...next, version: library.version + 1, savedAt: new Date().toISOString() };
     await persist();
+    covers.fill(getLibrary); // look up covers for anything newly added
     return send(res, 200, { version: library.version, savedAt: library.savedAt });
   }
 
+  if (url.pathname === '/api/covers' && req.method === 'GET') return send(res, 200, covers.status());
+
+  if (url.pathname === '/api/covers/search') {
+    const q = Object.fromEntries(url.searchParams);
+    try { return send(res, 200, { results: await searchCovers({ title: q.title || '', creators: q.creators || '', kind: q.kind }) }); }
+    catch (err) { return send(res, 502, { error: `Could not search for covers: ${err.message}` }); }
+  }
+
+  if (url.pathname === '/api/covers/fill' && req.method === 'POST') {
+    let retry = false;
+    try { retry = !!JSON.parse((await readBody(req)) || '{}').retry; } catch { /* no body */ }
+    covers.fill(getLibrary, { retry });
+    return send(res, 200, covers.status());
+  }
+
+  const m = url.pathname.match(/^\/api\/covers\/([^/]+)$/);
+  if (m) {
+    const id = decodeURIComponent(m[1]);
+    if (!library.items[id]) return send(res, 404, { error: 'No such item' });
+    if (req.method === 'DELETE') { await covers.remove(id); return send(res, 200, covers.status()); }
+    if (req.method === 'PUT') {
+      let body; try { body = JSON.parse(await readBody(req)); } catch { return send(res, 400, { error: 'Invalid JSON' }); }
+      if (!/^https?:\/\//.test(body?.url || '')) return send(res, 400, { error: 'Give an http(s) image link' });
+      try { await covers.saveFromUrl(id, body.url, body.fallback); return send(res, 200, covers.status()); }
+      catch (err) { return send(res, 502, { error: `Could not download that image: ${err.message}` }); }
+    }
+  }
+
   return send(res, 404, { error: 'Not found' });
+}
+
+async function serveCover(res, name) {
+  const file = path.join(covers.dir, `${safeId(name.replace(/\.jpg$/, ''))}.jpg`);
+  try {
+    const buf = await fsp.readFile(file);
+    res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'public, max-age=31536000, immutable' });
+    res.end(buf);
+  } catch { send(res, 404, 'No cover', 'text/plain'); }
 }
 
 async function serveStatic(req, res, url) {
@@ -141,11 +182,14 @@ function lanAddresses() {
 }
 
 await load();
+await covers.init();
+covers.fill(getLibrary);
 
 http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://local');
   try {
     if (url.pathname.startsWith('/api/')) return await handleApi(req, res, url);
+    if (url.pathname.startsWith('/covers/')) return await serveCover(res, decodeURIComponent(url.pathname.slice(8)));
     return await serveStatic(req, res, url);
   } catch (err) {
     console.error(err);

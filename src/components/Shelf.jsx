@@ -4,9 +4,9 @@ import { SortableContext, useSortable, rectSortingStrategy } from '@dnd-kit/sort
 import { CSS } from '@dnd-kit/utilities';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Spine, Cover } from './Spine.jsx';
-import { rupees } from '../util.js';
+import { rupees, coverSrc } from '../util.js';
 
-const SortableBook = memo(function SortableBook({ item, column, view, onOpen }) {
+const SortableBook = memo(function SortableBook({ item, column, view, onOpen, cover }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: item.id, data: { column } });
   return (
     <div
@@ -18,7 +18,7 @@ const SortableBook = memo(function SortableBook({ item, column, view, onOpen }) 
       onClick={() => onOpen(item.id)}
       title={`${item.title}${item.creators ? ` · ${item.creators}` : ''}`}
     >
-      {view === 'covers' ? <Cover item={item} column={column} /> : <Spine item={item} column={column} />}
+      {view === 'covers' ? <Cover item={item} column={column} src={cover} /> : <Spine item={item} column={column} />}
     </div>
   );
 });
@@ -27,7 +27,7 @@ const SORTS = [
   ['title', 'Title'], ['creators', 'Creator'], ['category', 'Category'], ['publisher', 'Publisher'], ['pages', 'Thickness'], ['price', 'Price'],
 ];
 
-export function Shelf({ column, items, view, onOpen, onSort, collapsed, onToggle, footnote, dragging }) {
+export function Shelf({ column, items, view, onOpen, onSort, collapsed, onToggle, footnote, dragging, covers }) {
   const { setNodeRef, isOver } = useDroppable({ id: column.key });
   const [menu, setMenu] = useState(false);
   const ids = items.map(i => i.id);
@@ -61,7 +61,7 @@ export function Shelf({ column, items, view, onOpen, onSort, collapsed, onToggle
         <SortableContext items={ids} strategy={rectSortingStrategy}>
           <div className={`case-body view-${view}`}>
             {items.map(item => (
-              <SortableBook key={item.id} item={item} column={column.key} view={view} onOpen={onOpen} />
+              <SortableBook key={item.id} item={item} column={column.key} view={view} onOpen={onOpen} cover={coverSrc(item, covers)} />
             ))}
             {items.length === 0 && <div className="slot empty-slot"><p>{dragging ? 'Drop it here' : column.empty}</p></div>}
           </div>

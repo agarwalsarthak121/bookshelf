@@ -9,7 +9,7 @@ import { useLibrary } from './useLibrary.js';
 import { Shelf } from './components/Shelf.jsx';
 import { Spine, Cover } from './components/Spine.jsx';
 import { DetailPanel } from './components/DetailPanel.jsx';
-import { COLUMNS, CATEGORIES, matches, rupees, defaultPages, blankItem, newId, findCover, toCSV, download } from './util.js';
+import { COLUMNS, CATEGORIES, matches, rupees, defaultPages, blankItem, newId, toCSV, download, coverSrc, api } from './util.js';
 
 const COL_KEYS = COLUMNS.map(c => c.key);
 const LABEL = Object.fromEntries(COLUMNS.map(c => [c.key, c.short]));
@@ -40,7 +40,9 @@ export default function App() {
   const { lib, sync, update, pause, replaceAll, seed } = useLibrary({ onNotice: notify });
 
   const [kind, setKind] = usePref('bookshelf.kind', 'all');
-  const [view, setView] = usePref('bookshelf.view', 'spines');
+  const [view, setView] = usePref('bookshelf.view', 'covers');
+  const [coverState, setCoverState] = useState({ covers: {}, running: false, done: 0, total: 0 });
+  const online = sync !== 'offline' && sync !== 'loading';
   const [collapsed, setCollapsed] = usePref('bookshelf.collapsed', {});
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('');
@@ -55,6 +57,19 @@ export default function App() {
   const narrow = useNarrow();
 
   useEffect(() => { setCategory(''); }, [kind]);
+
+  // Cover files are fetched by the server; keep the list fresh, faster while a lookup is running.
+  useEffect(() => {
+    if (!online) return undefined;
+    let stop = false; let timer;
+    const tick = async () => {
+      try { const st = await api('/api/covers'); if (!stop) setCoverState(st); timer = setTimeout(tick, st.running ? 2500 : 15000); }
+      catch { timer = setTimeout(tick, 15000); }
+    };
+    tick();
+    return () => { stop = true; clearTimeout(timer); };
+  }, [online]);
+  const covers = coverState.covers;
   useEffect(() => {
     const onKey = e => { if (e.key === 'Escape') { setOpenId(null); setDraft(null); setMenu(false); } };
     window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey);
@@ -220,16 +235,13 @@ export default function App() {
 
   const fetchCovers = async () => {
     setMenu(false);
-    const todo = Object.values(lib.items).filter(i => !i.cover && (kind === 'all' || i.kind === kind));
-    if (!todo.length) return notify('Everything already has a cover.');
-    notify(`Looking up ${todo.length} covers on Open Library…`);
-    let found = 0;
-    for (const it of todo) {
-      try { const url = await findCover(it); if (url) { found++; patchItem(it.id, { cover: url }); } } catch { /* skip */ }
-      await new Promise(r => setTimeout(r, 250));
-    }
-    setView('covers');
-    notify(`Found ${found} of ${todo.length} covers. Add the rest by pasting an image link.`);
+    if (!online) return notify('Covers need the Bookshelf server. Open the app from your tablet\'s address.');
+    try {
+      const st = await api('/api/covers/fill', { method: 'POST', body: { retry: true } });
+      setCoverState(st);
+      notify(st.running ? `Looking up ${st.total} missing covers…` : 'Every item already has a cover.');
+      setView('covers');
+    } catch (err) { notify(err.message); }
   };
 
   const importFile = async (e) => {
@@ -281,7 +293,7 @@ export default function App() {
           <AnimatePresence>
             {menu && (
               <motion.div className="popover right" initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }}>
-                <button onClick={fetchCovers}>Find missing covers</button>
+                <button onClick={fetchCovers}>Look up missing covers again</button>
                 <button onClick={() => { download(`bookshelf-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(lib, null, 1)); setMenu(false); }}>Export backup (JSON)</button>
                 <button onClick={() => { download('bookshelf.csv', toCSV(lib), 'text/csv'); setMenu(false); }}>Export spreadsheet (CSV)</button>
                 <button onClick={() => { fileInput.current.click(); setMenu(false); }}>Import backup…</button>
@@ -302,6 +314,7 @@ export default function App() {
         <div className="stat s-unread"><b>{stats.unread}</b> to read</div>
         <div className="stat s-finished"><b>{stats.finished}</b> finished</div>
         <div className="stat s-wishlist"><b>{stats.wishlist}</b> wanted{stats.readyCount ? <> · <b>{rupees(stats.readyTotal)}</b> for {stats.readyCount} ready to buy</> : null}</div>
+        {coverState.running && <div className="stat covers-stat"><i className="mini-loader" />Finding covers {coverState.done}/{coverState.total}</div>}
         <div className={`sync sync-${sync}`} title={sync === 'offline' ? 'Saved on this device only. Will sync when the server is reachable.' : ''}>
           <i />{sync === 'synced' ? 'Saved' : sync === 'saving' ? 'Saving…' : sync === 'offline' ? 'Offline' : '…'}
         </div>
@@ -335,6 +348,7 @@ export default function App() {
               collapsed={!!collapsed[c.key]}
               onToggle={() => setCollapsed(s => ({ ...s, [c.key]: !s[c.key] }))}
               dragging={!!activeId}
+              covers={covers}
               footnote={c.key === 'reading' && visible.reading.length ? 'Tap a book to update your page' : ''}
             />
           ))}
@@ -343,7 +357,7 @@ export default function App() {
           {activeItem ? (
             <div className="overlay-item">
               {view === 'covers'
-                ? <Cover item={activeItem} column={findCol(activeItem.id)} lifted />
+                ? <Cover item={activeItem} column={findCol(activeItem.id)} src={coverSrc(activeItem, covers)} lifted />
                 : <Spine item={activeItem} column={findCol(activeItem.id)} lifted />}
             </div>
           ) : null}
@@ -358,6 +372,9 @@ export default function App() {
             column={findCol(openItem.id)}
             narrow={narrow}
             notify={notify}
+            cover={coverSrc(openItem, covers)}
+            online={online}
+            onCoversChanged={setCoverState}
             onClose={() => setOpenId(null)}
             onChange={patch => patchItem(openItem.id, patch)}
             onMove={to => moveTo(openItem.id, to)}
@@ -372,6 +389,9 @@ export default function App() {
             column={draft.col}
             narrow={narrow}
             notify={notify}
+            cover=""
+            online={online}
+            onCoversChanged={setCoverState}
             onClose={() => setDraft(null)}
             onCreate={createItem}
           />
