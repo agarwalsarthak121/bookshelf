@@ -4,9 +4,9 @@ import { SortableContext, useSortable, rectSortingStrategy } from '@dnd-kit/sort
 import { CSS } from '@dnd-kit/utilities';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Spine, Cover } from './Spine.jsx';
-import { rupees, coverSrc } from '../util.js';
+import { rupees, coverSrc, liveOffer, effectivePrice } from '../util.js';
 
-const SortableBook = memo(function SortableBook({ item, column, view, onOpen, cover }) {
+const SortableBook = memo(function SortableBook({ item, column, view, onOpen, cover, offer }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: item.id, data: { column } });
   return (
     <div
@@ -18,7 +18,7 @@ const SortableBook = memo(function SortableBook({ item, column, view, onOpen, co
       onClick={() => onOpen(item.id)}
       title={`${item.title}${item.creators ? ` · ${item.creators}` : ''}`}
     >
-      {view === 'covers' ? <Cover item={item} column={column} src={cover} /> : <Spine item={item} column={column} />}
+      {view === 'covers' ? <Cover item={item} column={column} src={cover} offer={offer} /> : <Spine item={item} column={column} offer={offer} />}
     </div>
   );
 });
@@ -27,11 +27,11 @@ const SORTS = [
   ['title', 'Title'], ['creators', 'Creator'], ['category', 'Category'], ['publisher', 'Publisher'], ['pages', 'Thickness'], ['price', 'Price'],
 ];
 
-export function Shelf({ column, items, view, onOpen, onSort, collapsed, onToggle, footnote, dragging, covers }) {
+export function Shelf({ column, items, view, onOpen, onSort, collapsed, onToggle, footnote, dragging, covers, prices }) {
   const { setNodeRef, isOver } = useDroppable({ id: column.key });
   const [menu, setMenu] = useState(false);
   const ids = items.map(i => i.id);
-  const total = column.key === 'wishlist' ? items.reduce((s, i) => s + (Number(i.price) || 0), 0) : 0;
+  const total = column.key === 'wishlist' ? items.reduce((s, i) => s + effectivePrice(i, prices), 0) : 0;
 
   return (
     <section ref={setNodeRef} id={`shelf-${column.key}`} className={`bookcase col-${column.key}${isOver ? ' over' : ''}${collapsed ? ' collapsed' : ''}`}>
@@ -61,7 +61,7 @@ export function Shelf({ column, items, view, onOpen, onSort, collapsed, onToggle
         <SortableContext items={ids} strategy={rectSortingStrategy}>
           <div className={`case-body view-${view}${items.length ? '' : ' empty'}`}>
             {items.map(item => (
-              <SortableBook key={item.id} item={item} column={column.key} view={view} onOpen={onOpen} cover={coverSrc(item, covers)} />
+              <SortableBook key={item.id} item={item} column={column.key} view={view} onOpen={onOpen} cover={coverSrc(item, covers)} offer={column.key === 'wishlist' ? liveOffer(item, prices) : null} />
             ))}
             {items.length === 0 && <div className="slot empty-slot"><p>{dragging ? 'Drop it here' : column.empty}</p></div>}
           </div>

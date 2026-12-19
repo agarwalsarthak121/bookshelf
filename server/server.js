@@ -8,6 +8,7 @@ import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { CoverStore, searchCovers, safeId } from './covers.js';
 import { lookup } from './lookup.js';
+import { PriceTracker } from './prices.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DIST = path.join(ROOT, 'dist');
@@ -20,6 +21,7 @@ const HOST = process.env.HOST || '0.0.0.0';
 const MAX_BACKUPS = 30;
 const covers = new CoverStore(path.join(DATA_DIR, 'covers'));
 const getLibrary = () => library;
+const prices = new PriceTracker(DATA_DIR, getLibrary);
 
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
@@ -114,6 +116,33 @@ async function handleApi(req, res, url) {
     return send(res, 200, { version: library.version, savedAt: library.savedAt });
   }
 
+  if (url.pathname === '/api/prices' && req.method === 'GET') return send(res, 200, prices.view());
+
+  if (url.pathname === '/api/prices/check' && req.method === 'POST') {
+    let body; try { body = JSON.parse(await readBody(req)); } catch { return send(res, 400, { error: 'Invalid JSON' }); }
+    if (!body?.url) return send(res, 400, { error: 'Give a product link' });
+    try {
+      const item = body.itemId ? library.items[body.itemId] : null;
+      return send(res, 200, await prices.check(body.url, { notify: !!item, item }));
+    } catch (err) { return send(res, 502, { error: err.message }); }
+  }
+
+  if (url.pathname === '/api/prices/run' && req.method === 'POST') { prices.runAll(); await new Promise(r => setTimeout(r, 50)); return send(res, 200, prices.view()); }
+  if (url.pathname === '/api/prices/read' && req.method === 'POST') { await prices.markRead(); return send(res, 200, prices.view()); }
+
+  if (url.pathname === '/api/settings') {
+    if (req.method === 'GET') return send(res, 200, prices.settings);
+    if (req.method === 'PUT') {
+      let body; try { body = JSON.parse(await readBody(req)); } catch { return send(res, 400, { error: 'Invalid JSON' }); }
+      return send(res, 200, await prices.updateSettings(body || {}));
+    }
+  }
+
+  if (url.pathname === '/api/notify/test' && req.method === 'POST') {
+    const results = await prices.send('Bookshelf', 'Price alerts are working. You will get a message like this when something on your list gets cheaper.', null);
+    return send(res, 200, { results });
+  }
+
   if (url.pathname === '/api/lookup') {
     const q = Object.fromEntries(url.searchParams);
     if (!q.q && !q.title) return send(res, 400, { error: 'Give q or title' });
@@ -191,6 +220,7 @@ function lanAddresses() {
 await load();
 await covers.init();
 covers.fill(getLibrary);
+await prices.init();
 
 http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://local');

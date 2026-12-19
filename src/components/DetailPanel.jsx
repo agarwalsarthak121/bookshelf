@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Cover } from './Spine.jsx';
-import { COLUMNS, CATEGORIES, BUY_STATUSES, PRIORITIES, defaultPages, rupees, api, matchPatch } from '../util.js';
+import { COLUMNS, CATEGORIES, BUY_STATUSES, PRIORITIES, defaultPages, rupees, api, matchPatch, looksLikeLink, cleanShopTitle, liveOffer } from '../util.js';
+import { PriceCard } from './Prices.jsx';
 
 const FORMATS = ['Paperback', 'Hardcover', 'Omnibus', 'Compendium', 'Deluxe', 'Digital', 'Kindle'];
 
@@ -34,7 +35,7 @@ function MatchList({ state, onPick, title }) {
 
 function num(v) { return v === '' || v == null ? null : Number(v); }
 
-export function DetailPanel({ item, column, isNew, onChange, onMove, onDelete, onClose, onCreate, narrow, notify, cover, online, onCoversChanged }) {
+export function DetailPanel({ item, column, isNew, onChange, onMove, onDelete, onClose, onCreate, narrow, notify, cover, online, onCoversChanged, priceEntries = {}, onPricesChanged }) {
   const [draft, setDraft] = useState(item);
   const [targetCol, setTargetCol] = useState(column);
   const [picker, setPicker] = useState(null); // null | 'loading' | [] of candidates
@@ -50,6 +51,24 @@ export function DetailPanel({ item, column, isNew, onChange, onMove, onDelete, o
   useEffect(() => {
     if (!isNew || !online || picked || draft.title.trim().length < 3) { if (!picked) setMatches(null); return undefined; }
     const seq = ++searchSeq.current;
+    if (looksLikeLink(draft.title)) {
+      // A shop link was pasted: read the product page, then search for details with its real title.
+      const link = draft.title.trim();
+      setMatches('loading');
+      api('/api/prices/check', { method: 'POST', body: { url: link } }).then(r => {
+        if (seq !== searchSeq.current) return;
+        const e = r.entry;
+        setDraft(d => ({
+          ...d, title: cleanShopTitle(e.title) || d.title, creators: d.creators || e.creators || '',
+          price: d.price || e.price || null, links: [...(d.links || []).filter(l => l.key !== r.key), { key: r.key, url: e.url, store: e.store }],
+          _shopImage: e.image || d._shopImage,
+        }));
+        setTargetCol(c => (c === 'unread' ? 'wishlist' : c));
+        onPricesChanged?.();
+        notify(e.price ? `Read ${e.store}: ${rupees(e.price)}. It will be tracked once you add it.` : `Read the ${e.store} page. No price was showing.`);
+      }).catch(err => { if (seq === searchSeq.current) setMatches({ error: err.message }); });
+      return undefined;
+    }
     const t = setTimeout(async () => {
       setMatches('loading');
       try {
@@ -128,7 +147,7 @@ export function DetailPanel({ item, column, isNew, onChange, onMove, onDelete, o
       <motion.aside className={`panel${narrow ? ' sheet' : ''}`} {...motionProps} transition={{ type: 'spring', damping: 30, stiffness: 300 }}
         role="dialog" aria-label={it.title || 'New item'}>
         <div className="panel-top">
-          <div className="panel-cover"><Cover item={it} column={col} src={cover || (isNew && picked?.cover?.thumb) || ''} /></div>
+          <div className="panel-cover"><Cover item={it} column={col} offer={liveOffer(it, priceEntries)} src={cover || (isNew && (picked?.cover?.thumb || draft._shopImage)) || ''} /></div>
           <div className="panel-heading">
             <div className="seg small">
               {['comic', 'book'].map(k => (
@@ -138,7 +157,7 @@ export function DetailPanel({ item, column, isNew, onChange, onMove, onDelete, o
                 </button>
               ))}
             </div>
-            <textarea className="title-input" rows={2} placeholder={isNew ? 'Type a title to search online' : 'Title'} value={it.title} autoFocus={isNew}
+            <textarea className="title-input" rows={2} placeholder={isNew ? 'Type a title, or paste an Amazon link' : 'Title'} value={it.title} autoFocus={isNew}
               onChange={e => { setPicked(null); set({ title: e.target.value }); }} />
             <input className="creator-input" placeholder={it.kind === 'book' ? 'Author' : 'Writer, artist'} value={it.creators}
               onChange={e => set({ creators: e.target.value })} />
@@ -204,6 +223,11 @@ export function DetailPanel({ item, column, isNew, onChange, onMove, onDelete, o
               {est ? <p className="muted wide">About {est} pages at that rate ({rupees(it.price)}).</p> : null}
               {!isNew && <button className="btn accent wide" onClick={() => onMove('unread')}>I bought it, put it on the shelf</button>}
             </div>
+          )}
+
+          {(col === 'wishlist' || (it.links || []).length > 0) && (
+            <PriceCard item={it} entries={priceEntries} online={online} isNew={isNew} notify={notify}
+              onChange={set} onPricesChanged={() => onPricesChanged?.()} />
           )}
 
           <div className="card grid2">

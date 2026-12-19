@@ -2,7 +2,7 @@ import { memo } from 'react';
 import { paletteFor, spineSize, publisherMark, shortCreators, rupees, defaultPages } from '../util.js';
 
 // A single book or comic seen edge-on, as it would stand on a shelf.
-export const Spine = memo(function Spine({ item, column, lifted }) {
+export const Spine = memo(function Spine({ item, column, lifted, offer }) {
   const { bg, accent, fg } = paletteFor(item);
   const { width, height } = spineSize(item);
   const pages = defaultPages(item);
@@ -22,7 +22,9 @@ export const Spine = memo(function Spine({ item, column, lifted }) {
       style={{ width, height, '--bg': bg, '--accent': accent, '--fg': fg, '--title-size': `${titleSize}px` }}
     >
       {column === 'reading' && <span className="ribbon" aria-hidden />}
-      {column === 'wishlist' && item.price ? <span className="price-tag">{rupees(item.price)}</span> : null}
+      {column === 'wishlist' && (offer?.price || item.price) ? (
+        <span className={`price-tag${offer?.dropped ? ' dropped' : ''}`}>{offer?.dropped ? '↓' : ''}{rupees(offer?.price ?? item.price)}</span>
+      ) : null}
       <span className="band band-top" />
       <span className={`spine-title${wrap ? ' wrap' : ''}`}>{item.title}</span>
       {showCreator && <span className="spine-creator">{creatorText}</span>}
@@ -35,7 +37,7 @@ export const Spine = memo(function Spine({ item, column, lifted }) {
 });
 
 // The same item face-out, showing its cover (or a generated one).
-export const Cover = memo(function Cover({ item, column, lifted, src }) {
+export const Cover = memo(function Cover({ item, column, lifted, src, offer }) {
   const { bg, accent, fg } = paletteFor(item);
   const pages = defaultPages(item);
   const pct = column === 'reading' && pages ? Math.min(100, Math.round(((item.progress || 0) / pages) * 100)) : 0;
@@ -47,7 +49,9 @@ export const Cover = memo(function Cover({ item, column, lifted, src }) {
         <span className="cover-creator">{item.creators.split(',')[0]}</span>
       </div>
       {src && <img src={src} alt="" loading="lazy" draggable={false} onError={e => { e.currentTarget.style.display = 'none'; }} />}
-      {column === 'wishlist' && item.price ? <span className="price-tag">{rupees(item.price)}</span> : null}
+      {column === 'wishlist' && (offer?.price || item.price) ? (
+        <span className={`price-tag${offer?.dropped ? ' dropped' : ''}`}>{offer?.dropped ? '↓' : ''}{rupees(offer?.price ?? item.price)}</span>
+      ) : null}
       {column === 'reading' && <span className="cover-progress"><i style={{ width: `${pct}%` }} /></span>}
       {column === 'finished' && item.rating > 0 && <span className="cover-stars">{'★'.repeat(item.rating)}</span>}
     </div>

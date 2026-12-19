@@ -9,7 +9,8 @@ import { useLibrary } from './useLibrary.js';
 import { Shelf } from './components/Shelf.jsx';
 import { Spine, Cover } from './components/Spine.jsx';
 import { DetailPanel } from './components/DetailPanel.jsx';
-import { COLUMNS, CATEGORIES, matches, rupees, defaultPages, blankItem, newId, toCSV, download, coverSrc, api, matchPatch, needsDetails } from './util.js';
+import { AlertsBell, PriceSettings } from './components/Prices.jsx';
+import { COLUMNS, CATEGORIES, matches, rupees, defaultPages, blankItem, newId, toCSV, download, coverSrc, api, matchPatch, needsDetails, effectivePrice } from './util.js';
 
 const COL_KEYS = COLUMNS.map(c => c.key);
 const LABEL = Object.fromEntries(COLUMNS.map(c => [c.key, c.short]));
@@ -70,6 +71,25 @@ export default function App() {
     return () => { stop = true; clearTimeout(timer); };
   }, [online]);
   const covers = coverState.covers;
+
+  const [priceState, setPriceState] = useState({ entries: {}, alerts: [], status: {} });
+  const [showPriceSettings, setShowPriceSettings] = useState(false);
+  const priceRunning = useRef(false);
+  priceRunning.current = !!priceState.status?.running;
+  const refreshPrices = useCallback(async () => {
+    try { setPriceState(await api('/api/prices')); } catch { /* server not reachable */ }
+  }, []);
+  useEffect(() => {
+    if (!online) return undefined;
+    let timer; let stop = false;
+    const tick = async () => {
+      await refreshPrices();
+      if (!stop) timer = setTimeout(tick, priceRunning.current ? 4000 : 20000);
+    };
+    tick();
+    return () => { stop = true; clearTimeout(timer); };
+  }, [online, refreshPrices]);
+  const prices = priceState.entries;
   useEffect(() => {
     const onKey = e => { if (e.key === 'Escape') { setOpenId(null); setDraft(null); setMenu(false); } };
     window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey);
@@ -93,10 +113,10 @@ export default function App() {
     const ready = wish.filter(i => i.buyStatus === 'Ready to buy');
     return {
       reading: of('reading').length, unread: of('unread').length, finished: of('finished').length, wishlist: wish.length,
-      readyCount: ready.length, readyTotal: ready.reduce((s, i) => s + (Number(i.price) || 0), 0),
+      readyCount: ready.length, readyTotal: ready.reduce((s, i) => s + effectivePrice(i, prices), 0),
       owned: of('reading').length + of('unread').length + of('finished').length,
     };
-  }, [lib, kind]);
+  }, [lib, kind, prices]);
 
   const categories = useMemo(() => {
     if (!lib) return [];
@@ -225,12 +245,15 @@ export default function App() {
   const createItem = async (item, col, picked) => {
     const id = newId(item.kind, item.title);
     const title = item.title.trim();
-    update(l => { l.items[id] = { ...item, id, title }; l.columns[col].unshift(id); return l; });
+    const { _shopImage, ...clean } = item;
+    update(l => { l.items[id] = { ...clean, id, title }; l.columns[col].unshift(id); return l; });
     setDraft(null);
     notify(`Added "${title}" to ${LABEL[col].toLowerCase()}.`);
     if (!online) return;
     try {
-      if (picked?.cover) setCoverState(await api(`/api/covers/${encodeURIComponent(id)}`, { method: 'PUT', body: { url: picked.cover.url, fallback: picked.cover.fallback } }));
+      const coverPick = picked?.cover || (_shopImage ? { url: _shopImage } : null);
+      if (coverPick) setCoverState(await api(`/api/covers/${encodeURIComponent(id)}`, { method: 'PUT', body: { url: coverPick.url, fallback: coverPick.fallback } }));
+      if (item.links?.length) refreshPrices();
       if (!picked) {
         // Nothing was picked: fill whatever we can from the closest confident match.
         const m = await bestMatch({ title, creators: item.creators });
@@ -337,11 +360,16 @@ export default function App() {
           <button className={view === 'covers' ? 'on' : ''} onClick={() => setView('covers')}>Covers</button>
         </div>
         <button className="btn accent add-btn" onClick={() => { setOpenId(null); setDraft({ item: blankItem(kind === 'book' ? 'book' : 'comic'), col: 'unread' }); }}>+ Add</button>
+        <div className="top-actions">
+        {online && <AlertsBell alerts={priceState.alerts || []} onOpenItem={id => { if (lib.items[id]) { setDraft(null); setOpenId(id); } }}
+          onRead={async () => { try { setPriceState(await api('/api/prices/read', { method: 'POST' })); } catch { /* ignore */ } }} />}
         <div className="menu-wrap">
           <button className="icon-btn" onClick={() => setMenu(m => !m)} aria-label="More">⋯</button>
+          {menu && <div className="pop-scrim" onClick={() => setMenu(false)} />}
           <AnimatePresence>
             {menu && (
               <motion.div className="popover right" initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }}>
+                <button onClick={() => { setMenu(false); setShowPriceSettings(true); }}>Price alerts…</button>
                 <button onClick={fillAllDetails} disabled={!!enrich}>Fill in missing details from the internet</button>
                 <button onClick={fetchCovers}>Look up missing covers again</button>
                 <button onClick={() => { download(`bookshelf-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(lib, null, 1)); setMenu(false); }}>Export backup (JSON)</button>
@@ -356,6 +384,7 @@ export default function App() {
           </AnimatePresence>
           <input ref={fileInput} type="file" accept="application/json" hidden onChange={importFile} />
         </div>
+        </div>
       </header>
 
       <div className="stats">
@@ -369,6 +398,7 @@ export default function App() {
         <div className="meta">
           <span><b>{stats.owned}</b> owned</span>
           {stats.readyCount ? <span><b className="money">{rupees(stats.readyTotal)}</b> for {stats.readyCount} ready to buy</span> : null}
+          {priceState.status?.running && <span className="covers-stat"><i className="mini-loader" />Prices {priceState.status.done}/{priceState.status.total}</span>}
           {enrich && <span className="covers-stat"><i className="mini-loader" />Details {enrich.done}/{enrich.total}</span>}
           {coverState.running && <span className="covers-stat"><i className="mini-loader" />Covers {coverState.done}/{coverState.total}</span>}
           <span className={`sync sync-${sync}`} title={sync === 'offline' ? 'Saved on this device only. Will sync when the server is reachable.' : ''}>
@@ -406,6 +436,7 @@ export default function App() {
               onToggle={() => setCollapsed(s => ({ ...s, [c.key]: !s[c.key] }))}
               dragging={!!activeId}
               covers={covers}
+              prices={prices}
               footnote={c.key === 'reading' && visible.reading.length ? 'Tap a book to update your page' : ''}
             />
           ))}
@@ -432,6 +463,8 @@ export default function App() {
             cover={coverSrc(openItem, covers)}
             online={online}
             onCoversChanged={setCoverState}
+            priceEntries={prices}
+            onPricesChanged={refreshPrices}
             onClose={() => setOpenId(null)}
             onChange={patch => patchItem(openItem.id, patch)}
             onMove={to => moveTo(openItem.id, to)}
@@ -449,9 +482,18 @@ export default function App() {
             cover=""
             online={online}
             onCoversChanged={setCoverState}
+            priceEntries={prices}
+            onPricesChanged={refreshPrices}
             onClose={() => setDraft(null)}
             onCreate={createItem}
           />
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {showPriceSettings && (
+          <PriceSettings onClose={() => setShowPriceSettings(false)} status={priceState.status || {}} notify={notify}
+            onRun={async () => { try { setPriceState(await api('/api/prices/run', { method: 'POST' })); notify('Checking every tracked link. This takes a few minutes.'); } catch (err) { notify(err.message); } }} />
         )}
       </AnimatePresence>
 

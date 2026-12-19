@@ -171,3 +171,39 @@ export function download(name, text, type = 'application/json') {
   a.download = name; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
+
+// The cheapest in-stock tracked price for an item, and whether it just dropped.
+export function liveOffer(item, prices) {
+  let best = null;
+  for (const link of item.links || []) {
+    const e = prices?.[link.key];
+    if (!e?.price || e.inStock === false) continue;
+    if (!best || e.price < best.price) best = { ...e, key: link.key };
+  }
+  if (!best) return null;
+  const h = best.history || [];
+  const prev = h.length > 1 ? h[h.length - 2][1] : null;
+  const changedAt = h.length ? Date.parse(h[h.length - 1][0]) : 0;
+  best.dropped = prev && best.price < prev && Date.now() - changedAt < 7 * 864e5 ? prev : null;
+  return best;
+}
+
+export function effectivePrice(item, prices) {
+  return liveOffer(item, prices)?.price ?? (Number(item.price) || 0);
+}
+
+export function ago(iso) {
+  if (!iso) return 'never';
+  const s = Math.round((Date.now() - Date.parse(iso)) / 1000);
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+  return `${Math.round(s / 86400)} d ago`;
+}
+
+export function looksLikeLink(s) { return /^(https?:\/\/|www\.|amzn\.|a\.co\/)/i.test(s.trim()) || /amazon\.[a-z.]+\//i.test(s); }
+
+export function cleanShopTitle(t = '') {
+  return t.replace(/\s*[([](paperback|hardcover|hardback|kindle edition|mass market paperback|graphic novel)[)\]]\s*$/i, '')
+    .replace(/\s*[-–:|]\s*(paperback|hardcover)\b.*$/i, '').trim();
+}
