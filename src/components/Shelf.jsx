@@ -34,7 +34,7 @@ export function Shelf({ column, items, view, onOpen, onSort, collapsed, onToggle
   const total = column.key === 'wishlist' ? items.reduce((s, i) => s + (Number(i.price) || 0), 0) : 0;
 
   return (
-    <section ref={setNodeRef} className={`bookcase col-${column.key}${isOver ? ' over' : ''}${collapsed ? ' collapsed' : ''}`}>
+    <section ref={setNodeRef} id={`shelf-${column.key}`} className={`bookcase col-${column.key}${isOver ? ' over' : ''}${collapsed ? ' collapsed' : ''}`}>
       <header className="case-head">
         <button className="case-title" onClick={onToggle} aria-expanded={!collapsed}>
           <span className="chev">{collapsed ? '▸' : '▾'}</span>
@@ -59,7 +59,7 @@ export function Shelf({ column, items, view, onOpen, onSort, collapsed, onToggle
       </header>
       {!collapsed && (
         <SortableContext items={ids} strategy={rectSortingStrategy}>
-          <div className={`case-body view-${view}`}>
+          <div className={`case-body view-${view}${items.length ? '' : ' empty'}`}>
             {items.map(item => (
               <SortableBook key={item.id} item={item} column={column.key} view={view} onOpen={onOpen} cover={coverSrc(item, covers)} />
             ))}

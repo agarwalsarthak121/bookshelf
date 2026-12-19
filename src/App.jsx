@@ -233,6 +233,11 @@ export default function App() {
     });
   };
 
+  const jumpTo = (key) => {
+    if (collapsed[key]) setCollapsed(s => ({ ...s, [key]: false }));
+    requestAnimationFrame(() => document.getElementById(`shelf-${key}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+  };
+
   const fetchCovers = async () => {
     setMenu(false);
     if (!online) return notify('Covers need the Bookshelf server. Open the app from your tablet\'s address.');
@@ -273,6 +278,7 @@ export default function App() {
           </svg>
           <span>Bookshelf</span>
         </div>
+        <div className="mobile-only spacer" />
         <div className="seg" role="tablist">
           {[['all', 'All'], ['comic', 'Comics'], ['book', 'Books']].map(([k, l]) => (
             <button key={k} className={kind === k ? 'on' : ''} onClick={() => setKind(k)}>{l}</button>
@@ -308,15 +314,21 @@ export default function App() {
         </div>
       </header>
 
-      <div className="statsbar">
-        <div className="stat"><b>{stats.owned}</b> owned</div>
-        <div className="stat s-reading"><b>{stats.reading}</b> reading</div>
-        <div className="stat s-unread"><b>{stats.unread}</b> to read</div>
-        <div className="stat s-finished"><b>{stats.finished}</b> finished</div>
-        <div className="stat s-wishlist"><b>{stats.wishlist}</b> wanted{stats.readyCount ? <> · <b>{rupees(stats.readyTotal)}</b> for {stats.readyCount} ready to buy</> : null}</div>
-        {coverState.running && <div className="stat covers-stat"><i className="mini-loader" />Finding covers {coverState.done}/{coverState.total}</div>}
-        <div className={`sync sync-${sync}`} title={sync === 'offline' ? 'Saved on this device only. Will sync when the server is reachable.' : ''}>
-          <i />{sync === 'synced' ? 'Saved' : sync === 'saving' ? 'Saving…' : sync === 'offline' ? 'Offline' : '…'}
+      <div className="stats">
+        <div className="tiles">
+          {[['reading', 'Reading', stats.reading], ['unread', 'To read', stats.unread], ['finished', 'Finished', stats.finished], ['wishlist', 'Wanted', stats.wishlist]].map(([k, label, n]) => (
+            <button key={k} className={`tile s-${k}`} onClick={() => jumpTo(k)}>
+              <b>{n}</b><span>{label}</span>
+            </button>
+          ))}
+        </div>
+        <div className="meta">
+          <span><b>{stats.owned}</b> owned</span>
+          {stats.readyCount ? <span><b className="money">{rupees(stats.readyTotal)}</b> for {stats.readyCount} ready to buy</span> : null}
+          {coverState.running && <span className="covers-stat"><i className="mini-loader" />Covers {coverState.done}/{coverState.total}</span>}
+          <span className={`sync sync-${sync}`} title={sync === 'offline' ? 'Saved on this device only. Will sync when the server is reachable.' : ''}>
+            <i />{sync === 'synced' ? 'Saved' : sync === 'saving' ? 'Saving…' : sync === 'offline' ? 'Offline' : '…'}
+          </span>
         </div>
       </div>
 
@@ -412,6 +424,11 @@ export default function App() {
           </motion.div>
         )}
       </AnimatePresence>
+
+      <button className="fab" aria-label="Add a comic or book"
+        onClick={() => { setOpenId(null); setDraft({ item: blankItem(kind === 'book' ? 'book' : 'comic'), col: 'unread' }); }}>
+        <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden><path d="M12 5v14M5 12h14" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" /></svg>
+      </button>
 
       <div className="toasts">
         <AnimatePresence>
