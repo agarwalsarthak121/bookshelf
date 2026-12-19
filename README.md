@@ -1,0 +1,66 @@
+# Bookshelf
+
+A home for the comics and books you own, are reading and want to buy, laid out like a real bookcase. It runs on your tablet and you open it from any phone, tablet or laptop on the same Wi-Fi.
+
+- Four shelves: **Currently reading**, **On the shelf** (owned, not read yet), **Finished** and **Wishlist**.
+- Drag a spine to another shelf to change its status, or within a shelf to reorder it. On a touchscreen, press and hold for a moment, then drag.
+- Tap anything to open it: track your page, rate what you finished, and keep wishlist prices, ₹/page, where to buy and priority.
+- Switch between **Spines** and **Covers**, filter by Comics or Books, search, filter by category, and sort a shelf.
+- **⋯ → Find missing covers** looks up cover images on Open Library. Anything it misses, paste an image link into the item.
+- Changes save to the tablet and sync to every open screen within a few seconds.
+- **⋯ → Export** gives you a JSON backup or a CSV for spreadsheets.
+
+The starter collection comes from the "Comics Collection" Google Sheet plus books from the shelf.
+
+## Run it on an Android tablet (Termux)
+
+Install [Termux from F-Droid](https://f-droid.org/packages/com.termux/) (the Play Store version is outdated), then:
+
+```sh
+pkg update -y && pkg install -y nodejs-lts git
+git clone https://github.com/agarwalsarthak121/bookshelf.git
+cd bookshelf
+sh start.sh
+```
+
+It prints the address to open, for example `http://192.168.1.23:5180`. Open that on any device on the same Wi-Fi. The app is already built, so there is no `npm install` step.
+
+`start.sh` keeps the tablet awake (`termux-wake-lock`) and runs the server in the background, logging to `bookshelf.log`. Useful commands:
+
+```sh
+sh start.sh            # start (or restart) in the background
+sh start.sh stop       # stop it
+tail -f bookshelf.log  # see the address and any errors
+node server/server.js  # run in the foreground instead
+```
+
+To use a different port: `PORT=8080 sh start.sh`.
+
+### Start it automatically when the tablet boots (optional)
+
+Install **Termux:Boot** from F-Droid, open it once, then:
+
+```sh
+mkdir -p ~/.termux/boot
+printf '#!/data/data/com.termux/files/usr/bin/sh\ncd ~/bookshelf && sh start.sh\n' > ~/.termux/boot/bookshelf
+chmod +x ~/.termux/boot/bookshelf
+```
+
+### Updating
+
+```sh
+cd ~/bookshelf && git pull && sh start.sh
+```
+
+Your library lives in `data/library.json`, which git ignores, so updates never touch it. The server also keeps rolling backups in `data/backups/`.
+
+## Working on the code
+
+```sh
+npm install
+node server/server.js   # API on :5180
+npm run dev             # Vite dev server with hot reload, proxies /api to :5180
+npm run build           # rebuild dist/ (commit it, so the tablet needs no build step)
+```
+
+The frontend is React with dnd-kit for drag and drop and framer-motion for the panels. The server (`server/server.js`) has no dependencies: it serves `dist/` and stores the library as one JSON file.

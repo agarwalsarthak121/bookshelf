@@ -1,0 +1,157 @@
+import { useEffect, useState } from 'react';
+import { motion } from 'framer-motion';
+import { Cover } from './Spine.jsx';
+import { COLUMNS, CATEGORIES, BUY_STATUSES, PRIORITIES, defaultPages, findCover, rupees } from '../util.js';
+
+const FORMATS = ['Paperback', 'Hardcover', 'Omnibus', 'Compendium', 'Deluxe', 'Digital', 'Kindle'];
+
+function Field({ label, children, wide }) {
+  return <label className={`field${wide ? ' wide' : ''}`}><span>{label}</span>{children}</label>;
+}
+
+function num(v) { return v === '' || v == null ? null : Number(v); }
+
+export function DetailPanel({ item, column, isNew, onChange, onMove, onDelete, onClose, onCreate, narrow, notify }) {
+  const [draft, setDraft] = useState(item);
+  const [targetCol, setTargetCol] = useState(column);
+  const [finding, setFinding] = useState(false);
+  useEffect(() => { setDraft(item); }, [item]);
+
+  const it = isNew ? draft : item;
+  const set = (patch) => (isNew ? setDraft(d => ({ ...d, ...patch })) : onChange(patch));
+  const col = isNew ? targetCol : column;
+  const move = (c) => (isNew ? setTargetCol(c) : onMove(c));
+  const pages = defaultPages(it);
+  const est = it.price && it.ppMin ? Math.round(it.price / ((Number(it.ppMin) + Number(it.ppMax || it.ppMin)) / 2)) : null;
+
+  async function lookUpCover() {
+    if (!it.title) return;
+    setFinding(true);
+    try {
+      const url = await findCover(it);
+      if (url) set({ cover: url }); else notify(`No cover found for "${it.title}". You can paste an image link instead.`);
+    } catch { notify('Could not reach Open Library. Check the internet connection.'); }
+    setFinding(false);
+  }
+
+  const motionProps = narrow
+    ? { initial: { y: '100%' }, animate: { y: 0 }, exit: { y: '100%' } }
+    : { initial: { x: '100%' }, animate: { x: 0 }, exit: { x: '100%' } };
+
+  return (
+    <>
+      <motion.div className="scrim" onClick={onClose} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} />
+      <motion.aside className={`panel${narrow ? ' sheet' : ''}`} {...motionProps} transition={{ type: 'spring', damping: 30, stiffness: 300 }}
+        role="dialog" aria-label={it.title || 'New item'}>
+        <div className="panel-top">
+          <div className="panel-cover"><Cover item={it} column={col} /></div>
+          <div className="panel-heading">
+            <div className="seg small">
+              {['comic', 'book'].map(k => (
+                <button key={k} className={it.kind === k ? 'on' : ''}
+                  onClick={() => set({ kind: k, category: CATEGORIES[k].includes(it.category) ? it.category : CATEGORIES[k][0] })}>
+                  {k === 'comic' ? 'Comic' : 'Book'}
+                </button>
+              ))}
+            </div>
+            <textarea className="title-input" rows={2} placeholder="Title" value={it.title} autoFocus={isNew}
+              onChange={e => set({ title: e.target.value })} />
+            <input className="creator-input" placeholder={it.kind === 'book' ? 'Author' : 'Writer, artist'} value={it.creators}
+              onChange={e => set({ creators: e.target.value })} />
+          </div>
+          <button className="close" onClick={onClose} aria-label="Close">×</button>
+        </div>
+
+        <div className="panel-scroll">
+          <div className="seg status-seg">
+            {COLUMNS.map(c => (
+              <button key={c.key} className={col === c.key ? `on s-${c.key}` : ''} onClick={() => move(c.key)}>{c.short}</button>
+            ))}
+          </div>
+
+          {col === 'reading' && (
+            <div className="card">
+              <div className="row-between">
+                <strong>Progress</strong>
+                <span className="muted">{it.progress || 0} of {pages} pages · {Math.round(((it.progress || 0) / pages) * 100)}%</span>
+              </div>
+              <input type="range" min={0} max={pages} value={it.progress || 0} onChange={e => set({ progress: Number(e.target.value) })} />
+              {!isNew && <button className="btn" onClick={() => onMove('finished')}>Mark as finished</button>}
+            </div>
+          )}
+
+          {col === 'finished' && (
+            <div className="card">
+              <strong>Your rating</strong>
+              <div className="stars">
+                {[1, 2, 3, 4, 5].map(n => (
+                  <button key={n} className={n <= (it.rating || 0) ? 'on' : ''} onClick={() => set({ rating: it.rating === n ? 0 : n })}
+                    aria-label={`${n} star${n > 1 ? 's' : ''}`}>★</button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {col === 'wishlist' && (
+            <div className="card grid2">
+              <Field label="Price (₹)"><input inputMode="numeric" value={it.price ?? ''} onChange={e => set({ price: num(e.target.value) })} /></Field>
+              <Field label="Buy status">
+                <select value={it.buyStatus} onChange={e => set({ buyStatus: e.target.value })}>
+                  <option value="">None</option>{BUY_STATUSES.map(s => <option key={s}>{s}</option>)}
+                </select>
+              </Field>
+              <Field label="₹/page low"><input inputMode="decimal" value={it.ppMin ?? ''} onChange={e => set({ ppMin: num(e.target.value) })} /></Field>
+              <Field label="₹/page high"><input inputMode="decimal" value={it.ppMax ?? ''} onChange={e => set({ ppMax: num(e.target.value) })} /></Field>
+              <Field label="Where to buy"><input value={it.whereToBuy} onChange={e => set({ whereToBuy: e.target.value })} /></Field>
+              <Field label="Priority">
+                <select value={it.priority} onChange={e => set({ priority: e.target.value })}>
+                  <option value="">None</option>{PRIORITIES.map(s => <option key={s}>{s}</option>)}
+                </select>
+              </Field>
+              {est ? <p className="muted wide">About {est} pages at that rate ({rupees(it.price)}).</p> : null}
+              {!isNew && <button className="btn accent wide" onClick={() => onMove('unread')}>I bought it, put it on the shelf</button>}
+            </div>
+          )}
+
+          <div className="card grid2">
+            <Field label="Category">
+              <input list={`cats-${it.kind}`} value={it.category} onChange={e => set({ category: e.target.value })} />
+              <datalist id={`cats-${it.kind}`}>{CATEGORIES[it.kind].map(c => <option key={c} value={c} />)}</datalist>
+            </Field>
+            <Field label="Publisher"><input value={it.publisher} onChange={e => set({ publisher: e.target.value })} /></Field>
+            <Field label="Format">
+              <select value={it.format} onChange={e => set({ format: e.target.value })}>
+                <option value="">Not set</option>{FORMATS.map(f => <option key={f}>{f}</option>)}
+              </select>
+            </Field>
+            <Field label="Pages"><input inputMode="numeric" value={it.pages ?? ''} placeholder={String(pages)}
+              onChange={e => set({ pages: num(e.target.value) })} /></Field>
+            <Field label="Notes" wide><textarea rows={3} value={it.notes} onChange={e => set({ notes: e.target.value })} /></Field>
+            <Field label="Cover image link" wide>
+              <div className="inline">
+                <input value={it.cover} placeholder="https://…" onChange={e => set({ cover: e.target.value })} />
+                <button className="btn" onClick={lookUpCover} disabled={finding || !it.title}>{finding ? 'Looking…' : 'Find cover'}</button>
+              </div>
+            </Field>
+          </div>
+        </div>
+
+        <footer className="panel-foot">
+          {isNew ? (
+            <>
+              <button className="btn" onClick={onClose}>Cancel</button>
+              <button className="btn accent" disabled={!draft.title.trim()} onClick={() => onCreate(draft, targetCol)}>
+                Add to {COLUMNS.find(c => c.key === targetCol).short.toLowerCase()}
+              </button>
+            </>
+          ) : (
+            <>
+              <button className="btn danger" onClick={onDelete}>Remove</button>
+              <button className="btn accent" onClick={onClose}>Done</button>
+            </>
+          )}
+        </footer>
+      </motion.aside>
+    </>
+  );
+}
