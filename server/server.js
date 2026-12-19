@@ -139,7 +139,7 @@ async function handleApi(req, res, url) {
   }
 
   if (url.pathname === '/api/notify/test' && req.method === 'POST') {
-    const results = await prices.send('Bookshelf', 'Price alerts are working. You will get a message like this when something on your list gets cheaper.', null);
+    const results = await prices.send('Bookshelf price alerts are on', 'You will get a message like this when something on your wishlist gets cheaper, hits your target price, or comes back in stock.', { type: 'test' });
     return send(res, 200, { results });
   }
 

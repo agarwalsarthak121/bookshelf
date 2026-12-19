@@ -1,15 +1,15 @@
 // Tracks shop prices for links saved on items, checks them on a schedule and sends alerts on drops.
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
 import { readProduct, normalize, BlockedError } from './stores.js';
+
+// All price alerts go to this ntfy topic. Subscribe to it in the ntfy app on your phone.
+export const NTFY_SERVER = 'https://ntfy.sh';
+export const NTFY_TOPIC = 'bookshelf-rhqx8ucisluu';
 
 const DEFAULT_SETTINGS = {
   intervalHours: 6,
   minDropPercent: 1,
-  ntfyServer: 'https://ntfy.sh',
-  ntfyTopic: '',
-  tabletNotifications: true,
   notifyBackInStock: true,
 };
 const MAX_HISTORY = 400;
@@ -32,6 +32,7 @@ export class PriceTracker {
   async init() {
     try { Object.assign(this, JSON.parse(await fsp.readFile(this.file, 'utf8'))); } catch { /* first run */ }
     try { this.settings = { ...DEFAULT_SETTINGS, ...JSON.parse(await fsp.readFile(this.settingsFile, 'utf8')) }; } catch { /* defaults */ }
+    console.log(`  Price alerts go to ntfy topic "${NTFY_TOPIC}" (${NTFY_SERVER}/${NTFY_TOPIC})\n`);
     this.status.running = false;
     this.schedule();
   }
@@ -45,9 +46,6 @@ export class PriceTracker {
     const next = { ...this.settings };
     if (patch.intervalHours != null) next.intervalHours = Math.min(48, Math.max(1, Number(patch.intervalHours) || 6));
     if (patch.minDropPercent != null) next.minDropPercent = Math.min(90, Math.max(0, Number(patch.minDropPercent) || 0));
-    if (typeof patch.ntfyTopic === 'string') next.ntfyTopic = patch.ntfyTopic.trim().replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64);
-    if (typeof patch.ntfyServer === 'string' && /^https?:\/\//.test(patch.ntfyServer)) next.ntfyServer = patch.ntfyServer.replace(/\/$/, '');
-    if (typeof patch.tabletNotifications === 'boolean') next.tabletNotifications = patch.tabletNotifications;
     if (typeof patch.notifyBackInStock === 'boolean') next.notifyBackInStock = patch.notifyBackInStock;
     this.settings = next;
     await fsp.writeFile(this.settingsFile, JSON.stringify(next, null, 1));
@@ -55,7 +53,7 @@ export class PriceTracker {
     return next;
   }
 
-  view() { return { entries: this.entries, alerts: this.alerts, status: this.status, settings: this.settings }; }
+  view() { return { entries: this.entries, alerts: this.alerts, status: this.status, settings: { ...this.settings, ntfyTopic: NTFY_TOPIC, ntfyServer: NTFY_SERVER } }; }
 
   schedule() {
     clearTimeout(this.timer);
@@ -107,7 +105,7 @@ export class PriceTracker {
     const before = prev.price ?? history[history.length - 1]?.[1] ?? null; // last known price, even if it went out of stock
     const after = entry.price;
     const target = Number(item.targetPrice) || null;
-    const base = { itemId: item.id, title: item.title, store: entry.store, url: entry.url, from: before, to: after };
+    const base = { itemId: item.id, title: item.title, store: entry.store, url: entry.url, image: entry.image, from: before, to: after };
 
     if (prev.inStock === false && entry.inStock) {
       if (!notifyBackInStock) return;
@@ -135,29 +133,28 @@ export class PriceTracker {
     this.alerts.unshift(alert);
     this.alerts = this.alerts.slice(0, MAX_ALERTS);
     console.log(`Price alert: ${alert.message}`);
-    await this.send(alert.type === 'stock' ? 'Back in stock' : alert.type === 'target' ? 'Target price reached' : 'Price drop', alert.message, alert.url);
+    const label = alert.type === 'stock' ? 'Back in stock' : alert.type === 'target' ? 'Target price hit' : 'Price drop';
+    const short = alert.title.length > 48 ? `${alert.title.slice(0, 46)}…` : alert.title;
+    await this.send(`${label}: ${short}`, alert.message, { url: alert.url, image: alert.image, store: alert.store, type: alert.type });
   }
 
-  async send(title, message, url) {
-    const results = [];
-    const { ntfyTopic, ntfyServer, tabletNotifications } = this.settings;
-    if (ntfyTopic) {
-      try {
-        const res = await fetch(`${ntfyServer}/${ntfyTopic}`, {
-          method: 'POST', body: message, signal: AbortSignal.timeout(10000),
-          headers: { Title: title, Tags: 'books,chart_with_downwards_trend', ...(url ? { Click: url } : {}) },
-        });
-        results.push(res.ok ? 'phone' : `ntfy error ${res.status}`);
-      } catch (err) { results.push(`ntfy unreachable (${err.message})`); }
-    }
-    if (tabletNotifications) {
-      const args = ['--title', title, '--content', message, '--group', 'bookshelf-prices', '--priority', 'high'];
-      if (url) args.push('--action', `termux-open-url ${url}`);
-      results.push(await new Promise(resolve => {
-        execFile('termux-notification', args, { timeout: 8000 }, err => resolve(err ? (err.code === 'ENOENT' ? 'tablet notifications need Termux:API' : `tablet error: ${err.message}`) : 'tablet'));
-      }));
-    }
-    return results;
+  // Sends an alert to the ntfy topic above.
+  async send(title, message, { url = '', image = '', store = '', type = 'drop' } = {}) {
+    const tags = { drop: ['chart_with_downwards_trend'], target: ['dart'], stock: ['package'], test: ['books'] }[type] || ['books'];
+    const body = {
+      topic: NTFY_TOPIC, title, message, tags,
+      priority: type === 'target' ? 5 : type === 'test' ? 3 : 4,
+      ...(url ? { click: url, actions: [{ action: 'view', label: `Open on ${store || 'the shop'}`, url, clear: true }] } : {}),
+      ...(image ? { attach: image, filename: 'cover.jpg' } : {}),
+    };
+    try {
+      // JSON publishing keeps ₹ signs and non-English titles intact.
+      const res = await fetch(process.env.NTFY_URL || NTFY_SERVER, {
+        method: 'POST', body: JSON.stringify(body), signal: AbortSignal.timeout(10000),
+        headers: { 'Content-Type': 'application/json' },
+      });
+      return [res.ok ? `sent to ntfy topic ${NTFY_TOPIC}` : `ntfy error ${res.status}`];
+    } catch (err) { return [`could not reach ntfy (${err.message})`]; }
   }
 
   async runAll() {

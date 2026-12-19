@@ -391,6 +391,14 @@ input[type='range'] { width: 100%; accent-color: var(--reading); height: 28px; }
 .switch-row > span { display: flex; flex-direction: column; gap: 2px; }
 .switch-row input[type='checkbox'] { width: 22px; height: 22px; accent-color: var(--amber); flex: none; }
 .row-end.wrap { flex-wrap: wrap; }
+.row-end.left { justify-content: flex-start; }
+a.btn { display: inline-grid; place-items: center; text-decoration: none; }
+.steps .topic { font-family: ui-monospace, Menlo, monospace; color: var(--amber); user-select: all; -webkit-user-select: all; }
+.steps { margin: 0; padding-left: 20px; color: var(--ink-2); font-size: 13.5px; line-height: 1.6; }
+.hint { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; padding: 10px 12px 10px 14px; border-radius: 14px; font-size: 13.5px; color: var(--ink-2);
+  background: linear-gradient(90deg, rgba(231, 169, 78, 0.14), rgba(231, 169, 78, 0.04)); border: 1px solid rgba(231, 169, 78, 0.3); }
+.hint span { flex: 1; }
+.hint .btn.ghost { margin-left: 0; }
 
 /* ---------- Modal + toasts ---------- */
 .modal-wrap { position: fixed; inset: 0; z-index: 70; background: rgba(8, 5, 2, 0.6); display: grid; place-items: center; padding: 20px; }

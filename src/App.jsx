@@ -74,6 +74,7 @@ export default function App() {
 
   const [priceState, setPriceState] = useState({ entries: {}, alerts: [], status: {} });
   const [showPriceSettings, setShowPriceSettings] = useState(false);
+  const [ntfyHintDone, setNtfyHintDone] = usePref('bookshelf.ntfyHintDone', false);
   const priceRunning = useRef(false);
   priceRunning.current = !!priceState.status?.running;
   const refreshPrices = useCallback(async () => {
@@ -406,6 +407,14 @@ export default function App() {
           </span>
         </div>
       </div>
+
+      {online && !ntfyHintDone && priceState.settings?.ntfyTopic && (
+        <div className="hint">
+          <span>Get price-drop alerts on your phone with the free <b>ntfy</b> app.</span>
+          <button className="btn small accent" onClick={() => { setShowPriceSettings(true); setNtfyHintDone(true); }}>Set up</button>
+          <button className="btn small ghost" aria-label="Dismiss" onClick={() => setNtfyHintDone(true)}>×</button>
+        </div>
+      )}
 
       {categories.length > 1 && (
         <div className="chips">

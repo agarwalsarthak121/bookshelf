@@ -8,7 +8,7 @@ A home for the comics and books you own, are reading and want to buy, laid out l
 - Switch between **Spines** and **Covers**, filter by Comics or Books, search, filter by category, and sort a shelf.
 - **Add anything by typing its title.** Tap **+**, start typing, and matches from Google Books and Open Library appear. Tap the right one and it fills in the title, creators, publisher, pages, year, ISBN, description, comic or book, category, cover, and (for the wishlist) the Indian list price when Google has one. Add something without picking a match and it still fills in what it can from the closest confident match.
 - **Look up details for anything already on your shelves.** Open an item and tap **Look up details**: pick the right edition and it fills only the empty fields. **⋯ → Fill in missing details from the internet** does this for the whole collection.
-- **Price tracking with drop alerts.** Paste an Amazon link (full or `amzn.in` short link) into an item's **Prices** card, or paste it straight into the title box when adding something. The tablet checks every tracked link every few hours and alerts you when a price drops, reaches your target price, or something comes back in stock. Other shops that publish standard product data (Bookswagon and many others) work too, on a best-effort basis.
+- **Price tracking with drop alerts.** Paste an Amazon link (full or `amzn.in` short link) into an item's **Prices** card, or paste it straight into the title box when adding something. The tablet checks every tracked link every few hours and sends an ntfy alert to your phone when a price drops, reaches your target price, or something comes back in stock. Other shops that publish standard product data (Bookswagon and many others) work too, on a best-effort basis.
 - **Covers for everything.** The first time the server starts, it looks up a cover for every item on Google Books and Open Library and saves the images on the tablet (`data/covers/`), so they load instantly and work offline. If a cover is wrong or missing, tap the item and choose **Choose a different cover** to pick from the matches, or paste any image link. New items get a cover automatically when you add them. **⋯ → Look up missing covers again** retries anything it couldn't find.
 - Changes save to the tablet and sync to every open screen within a few seconds.
 - **⋯ → Export** gives you a JSON backup or a CSV for spreadsheets.
@@ -41,12 +41,9 @@ node server/server.js  # run in the foreground instead
 
 To use a different port: `PORT=8080 sh start.sh`.
 
-### Price alerts on your phone and tablet
+### Price alerts on your phone
 
-Open the app, then **⋯ → Price alerts…**
-
-- **Phone:** install the free **ntfy** app (Play Store or F-Droid). In Bookshelf tap **Make one** to create a private topic name, then in ntfy tap **+** and subscribe to that exact name. Tap **Send a test alert** to check it.
-- **Tablet:** install **Termux:API** from F-Droid (same source as Termux), then run `pkg install -y termux-api` in Termux. Restart Bookshelf afterwards.
+Alerts are sent with [ntfy](https://ntfy.sh) to the topic **`bookshelf-rhqx8ucisluu`** (set in `server/prices.js`). Install the free **ntfy** app on your phone, tap **+**, and subscribe to that topic. In Bookshelf, **⋯ → Price alerts… → Send a test alert** checks it works.
 
 Prices are checked every 6 hours by default (3 to 24 in settings), with a pause between shops so Amazon doesn't block the tablet. If Amazon asks for a captcha, that round stops and tries again next time. The error shows on the item.
 

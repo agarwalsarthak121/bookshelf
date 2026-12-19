@@ -106,7 +106,7 @@ export function AlertsBell({ alerts, onOpenItem, onRead }) {
         {open && (
           <motion.div className="popover right alerts-pop" initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }}>
             <p className="pop-head">Price alerts</p>
-            {alerts.length === 0 && <p className="muted pad">No alerts yet. Add a shop link to an item and drops will show up here.</p>}
+            {alerts.length === 0 && <p className="muted pad">No alerts yet. Add an Amazon link to a wishlist item and price drops will show up here and on your phone.</p>}
             {alerts.slice(0, 30).map(a => (
               <button key={a.id} className={`alert-row t-${a.type}`} onClick={() => { setOpen(false); onOpenItem(a.itemId); }}>
                 <span>{a.message}</span><small>{ago(a.at)}</small>
@@ -122,13 +122,12 @@ export function AlertsBell({ alerts, onOpenItem, onRead }) {
 export function PriceSettings({ onClose, status, notify, onRun }) {
   const [s, setS] = useState(null);
   const [testing, setTesting] = useState(false);
-  useEffect(() => { api('/api/settings').then(setS).catch(err => notify(err.message)); }, [notify]);
+  useEffect(() => { api('/api/prices').then(v => setS(v.settings)).catch(err => notify(err.message)); }, [notify]);
   if (!s) return null;
-  const save = async (patch) => { setS({ ...s, ...patch }); try { setS(await api('/api/settings', { method: 'PUT', body: patch })); } catch (err) { notify(err.message); } };
-  const makeTopic = () => save({ ntfyTopic: `bookshelf-${Math.random().toString(36).slice(2, 8)}${Math.random().toString(36).slice(2, 8)}` });
+  const save = async (patch) => { setS({ ...s, ...patch }); try { const next = await api('/api/settings', { method: 'PUT', body: patch }); setS(v => ({ ...v, ...next })); } catch (err) { notify(err.message); } };
   const test = async () => {
     setTesting(true);
-    try { const { results } = await api('/api/notify/test', { method: 'POST' }); notify(results.length ? `Sent: ${results.join(', ')}.` : 'Turn on phone or tablet alerts first.'); }
+    try { const { results } = await api('/api/notify/test', { method: 'POST' }); notify(`Test alert ${results.join(', ')}.`); }
     catch (err) { notify(err.message); }
     setTesting(false);
   };
@@ -137,18 +136,16 @@ export function PriceSettings({ onClose, status, notify, onRun }) {
       <motion.div className="modal settings" initial={{ scale: 0.96 }} animate={{ scale: 1 }} exit={{ scale: 0.96 }} onClick={e => e.stopPropagation()}>
         <h3>Price alerts</h3>
         <section>
-          <h4>On your phone</h4>
-          <p className="muted">Install the free <b>ntfy</b> app (Play Store or F-Droid), tap <b>+</b>, and subscribe to this topic name. Anyone who knows the name can read your alerts, so keep it random.</p>
-          <div className="inline">
-            <input value={s.ntfyTopic} placeholder="Topic name" onChange={e => setS({ ...s, ntfyTopic: e.target.value })} onBlur={e => save({ ntfyTopic: e.target.value })} />
-            <button className="btn" onClick={makeTopic}>{s.ntfyTopic ? 'New name' : 'Make one'}</button>
+          <h4>On your phone, with ntfy</h4>
+          <ol className="steps">
+            <li>Install the free <b>ntfy</b> app from the Play Store.</li>
+            <li>In ntfy, tap <b>+</b> and subscribe to <b className="topic">{s.ntfyTopic}</b> (or tap the button below on your phone).</li>
+            <li>Tap <b>Send a test alert</b> to check it arrives.</li>
+          </ol>
+          <div className="row-end wrap left">
+            <a className="btn accent" href={`ntfy://${s.ntfyServer.replace(/^https?:\/\//, '')}/${s.ntfyTopic}`}>Subscribe in ntfy</a>
+            <a className="btn" href={`${s.ntfyServer}/${s.ntfyTopic}`} target="_blank" rel="noreferrer">Open in browser</a>
           </div>
-        </section>
-        <section>
-          <label className="switch-row">
-            <span><h4>On this tablet</h4><span className="muted">Android notification from Termux. Needs the Termux:API app and <code>pkg install termux-api</code>.</span></span>
-            <input type="checkbox" checked={s.tabletNotifications} onChange={e => save({ tabletNotifications: e.target.checked })} />
-          </label>
         </section>
         <section className="grid2">
           <label className="field"><span>Check prices every</span>
